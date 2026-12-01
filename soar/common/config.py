@@ -79,6 +79,8 @@ class Settings(BaseModel):
     response_signature_ids: list[int] = Field(default_factory=lambda: [2002383])
     # Never a block target (victims, SO, VM5, host). Inventory IPs are added automatically.
     protected_assets: list[IPvAnyAddress] = Field(default_factory=list)
+    # Second layer: whole networks that can never contain a block target (defence in depth).
+    protected_networks: list[str] = Field(default_factory=list)
     ftp_window_seconds: int = Field(default=60, gt=0)
     ftp_530_threshold: int = Field(default=10, gt=0)
     ftp_conn_threshold: int = Field(default=10, gt=0)
@@ -115,6 +117,9 @@ class Settings(BaseModel):
         lab, mgmt = ipaddress.ip_network(self.lab_cidr), ipaddress.ip_network(self.mgmt_cidr)
         if lab.overlaps(mgmt):
             raise ValueError("lab_cidr and mgmt_cidr must not overlap")
+        for cidr in self.protected_networks:
+            if ipaddress.ip_network(cidr).overlaps(lab):
+                raise ValueError(f"protected_networks {cidr} must not overlap lab_cidr")
         for h in self.inventory:
             if h.lab_ip not in lab or h.management_ip not in mgmt:
                 raise ValueError(

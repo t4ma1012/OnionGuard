@@ -75,3 +75,5 @@
 | 12-02 02:06 | Gemini:agy | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && cat >> tests/safety/test_validator.py <<'EOF… |  |
 | 12-02 02:17 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && tail -8 /tmp/claude-1000/-mnt-d-HK3-NT534-An… |  |
 | 12-02 02:17 | Gemini:agy | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && S=/tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-… |  |
+| 12-02 02:18 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && cat > docs/GIAI_THICH/2026-12-02-cap-nhat-th… |  |
+| 12-02 02:29 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' def edit(p,a,b): s=open(p)… |  |

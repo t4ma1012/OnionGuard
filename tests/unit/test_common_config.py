@@ -89,3 +89,13 @@ def test_settings_rejects_overlapping_nets_and_misplaced_inventory() -> None:
     with pytest.raises(ValidationError):
         Settings(**base, inventory=[InventoryHost(target_host_id="VIC", management_ip="10.10.10.20",
                                                   lab_ip="10.10.1.20")])
+
+
+def test_protected_network_must_not_overlap_lab() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    from soar.common.config import Settings
+
+    with pytest.raises(ValidationError):
+        Settings(so_host="x", so_user="u", ssh_key_path="/k", protected_networks=["10.10.10.0/24"])

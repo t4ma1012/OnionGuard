@@ -279,7 +279,30 @@ def test_shipped_settings_protect_all_verified_assets() -> None:
     from soar.common.safety import block_target_violation
 
     s = load_settings("config/settings.yaml")
-    for ip in ["10.10.10.20", "10.10.10.30", "10.10.1.2", "10.10.1.30", "10.10.1.1"]:
+    for ip in ["10.10.10.20", "10.10.10.30", "10.10.1.2", "10.10.1.30", "10.10.1.1", "10.10.1.20",
+               "192.168.94.133", "192.168.94.131", "192.168.94.2"]:
         assert ip in {str(p) for p in s.protected_assets}
         assert block_target_violation(ip, s) is not None
     assert block_target_violation("10.10.10.10", s) is None
+
+
+@pytest.mark.parametrize(
+    "ip",
+    ["192.168.94.133", "192.168.94.131", "192.168.94.2", "192.168.94.77", "10.10.1.99", "10.10.1.20",
+     "127.0.0.1", "224.0.0.1", "255.255.255.255", "0.0.0.0", "10.10.10.0", "10.10.10.255", "169.254.1.1"],
+)
+def test_two_layer_protection_blocks_unlisted_and_special_ips(ip: str) -> None:
+    """A forgotten IP in a protected network or a special address must still be refused."""
+    from soar.common.config import load_settings
+    from soar.common.safety import block_target_violation
+
+    assert block_target_violation(ip, load_settings("config/settings.yaml")) is not None
+
+
+def test_only_unprotected_lab_ip_is_blockable() -> None:
+    from soar.common.config import load_settings
+    from soar.common.safety import block_target_violation
+
+    s = load_settings("config/settings.yaml")
+    assert block_target_violation("10.10.10.10", s) is None  # ATK
+    assert block_target_violation("10.10.10.77", s) is None  # unlisted lab host is blockable

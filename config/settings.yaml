@@ -20,12 +20,20 @@ late_window_seconds: 600  # Zeek ghi theo lô, có thể trễ vài phút (đã 
 zeek_delay_seconds: 300
 zeek_rotation_wait_seconds: 900
 response_signature_ids: [2002383]  # ET SCAN Potential FTP Brute-Force attempt response (đã xác minh trên lab)
-protected_assets:  # không bao giờ là đối tượng bị chặn
-  - "10.10.10.20"  # VIC lab
-  - "10.10.10.30"  # MS2
-  - "10.10.1.2"    # Security Onion
-  - "10.10.1.30"   # VM5
-  - "10.10.1.1"    # host
+protected_assets:  # không bao giờ là đối tượng bị chặn (lớp 1: từng IP)
+  - "10.10.10.20"    # VIC lab
+  - "10.10.10.30"    # MS2
+  - "10.10.1.20"     # VIC quản trị (đường SSH thực thi)
+  - "10.10.1.2"      # Security Onion (mgmt)
+  - "192.168.94.133" # Security Onion (NAT)
+  - "10.10.1.30"     # VM5 (mgmt)
+  - "192.168.94.131" # VM5 (NIC ra Internet)
+  - "10.10.1.1"      # host Windows, nguồn SSH duy nhất vào VM5
+  - "192.168.94.2"   # gateway/DNS VMware NAT
+# TODO(CONFIRM): thêm IP của host trên VMnet10 nếu có (ip a / ipconfig trên host)
+protected_networks:  # lớp 2: cả dải; chỉ lab_cidr (trừ tài sản trên) mới chặn được
+  - "10.10.1.0/24"
+  - "192.168.94.0/24"
 ftp_window_seconds: 60
 ftp_530_threshold: 10
 ftp_conn_threshold: 10

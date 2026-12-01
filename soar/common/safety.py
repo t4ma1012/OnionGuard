@@ -20,7 +20,15 @@ def block_target_violation(ip: Any, settings: Settings, victim_ip: Any = None) -
         addr = ipaddress.ip_address(str(ip))
     except ValueError:
         return f"block_src_ip {ip!r} is not an IP"
-    if addr not in ipaddress.ip_network(settings.lab_cidr):
+    if addr.is_loopback or addr.is_multicast or addr.is_unspecified or addr.is_link_local or addr.is_reserved:
+        return f"block_src_ip {addr} is a special-purpose address"
+    for cidr in settings.protected_networks:
+        if addr in ipaddress.ip_network(cidr):
+            return f"block_src_ip {addr} in protected network {cidr}"
+    lab = ipaddress.ip_network(settings.lab_cidr)
+    if addr in (lab.network_address, lab.broadcast_address):
+        return f"block_src_ip {addr} is the lab network/broadcast address"
+    if addr not in lab:
         return f"block_src_ip {addr} not in lab_cidr {settings.lab_cidr}"
     if addr in ipaddress.ip_network(settings.mgmt_cidr):
         return f"block_src_ip {addr} in protected mgmt_cidr {settings.mgmt_cidr}"
