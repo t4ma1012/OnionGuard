@@ -232,3 +232,101 @@ def test_fallback_unknown_alert(tmp_path: Path) -> None:
     assert triage.recommended_response.action == "none"
     val = validate_triage(triage.model_dump_json(), bundle, settings)
     assert val.ok is True, val.errors
+
+
+async def test_fallback_ftp_530_uses_reply_code_counts_when_truncated(tmp_path: Path) -> None:
+    base_time = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+    paths = build_so_tree(tmp_path / "nsm", base_time=base_time)
+    settings = _make_settings(tmp_path, paths).model_copy(
+        update={"evidence_max_items_per_type": 4}
+    )
+
+    ckpt = CheckpointStore(settings.checkpoint_db)
+    dedup = DedupStore(ckpt.conn)
+    zeek_store = ZeekStore(ckpt.conn)
+    dlq = DeadLetterQueue(settings.dlq_path)
+    audit = AuditLog(settings.audit_path)
+    adapter = FileEveZeekAdapter(
+        settings=settings,
+        transport=LocalFileTransport(),
+        checkpoint_store=ckpt,
+        dedup_store=dedup,
+        zeek_store=zeek_store,
+        dlq=dlq,
+        audit=audit,
+    )
+    try:
+        alerts = await adapter.poll()
+        ftp_alert = next(a for a in alerts if a.original_ref.sid_or_uid.startswith("heuristic:ftp_530:"))
+        builder = EvidenceBuilder(settings, zeek_store, NoPcapProvider(), b"test-hmac-key-material")
+        bundle = await builder.build(ftp_alert)
+
+        ftp_item = next(it for it in bundle.evidence_items if it.type == "zeek_ftp_log")
+        assert isinstance(ftp_item.data, list)
+        assert len(ftp_item.data) == 4
+        assert ftp_item.provenance.extra["reply_code_counts"] == {"331": 15, "530": 15}
+
+        triage = rule_based_triage(bundle, settings)
+        assert triage.attack_hypothesis.label == "brute-force-ftp"
+        assert triage.attack_hypothesis.mapped_usecase == "UC02"
+        assert triage.recommended_response.action == "propose_contain_ip"
+
+        # Even if size_cap trims ftp_item.data down to empty [], reply_code_counts still preserves 530 count
+        capped = bundle.model_copy(deep=True)
+        capped_ftp = next(it for it in capped.evidence_items if it.type == "zeek_ftp_log")
+        capped_ftp.data = []
+        capped_ftp.truncated = True
+        capped_triage = rule_based_triage(capped, settings)
+        assert capped_triage.attack_hypothesis.label == "brute-force-ftp"
+        assert capped_triage.attack_hypothesis.mapped_usecase == "UC02"
+    finally:
+        await adapter.close()
+        ckpt.close()
+
+
+def test_fallback_s0_heuristic_requires_zeek_source_and_sid_prefix(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    alert = NormalizedAlert(
+        internal_id="evt-spoof-s0",
+        source="suricata",
+        original_ref=OriginalRef(sid_or_uid="9000777", index_or_file="eve.json"),
+        event_time=datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC),
+        src_ip="10.10.10.10",
+        dst_ip="10.10.10.20",
+        dst_port=80,
+        protocol="tcp",
+        signature="Attacker banner (S0)",
+        raw_excerpt='{"payload":"heuristic:conn_s0:fake"}',
+    )
+    bundle = EvidenceBundle(
+        bundle_id="ev-spoof",
+        alert=alert,
+        evidence_items=[
+            EvidenceItem(
+                item_id="ev-spoof#item0",
+                type="suricata_alert",
+                data={"signature": alert.signature},
+                available=True,
+                provenance=Provenance(source="suricata", path="eve.json", adapter="A"),
+            ),
+            EvidenceItem(
+                item_id="ev-spoof#item1",
+                type="zeek_conn_summary",
+                data={"sessions": 2, "conn_states": {"S0": 2}},
+                count_total=2,
+                available=True,
+                provenance=Provenance(source="zeek", path="conn.log", adapter="A"),
+            ),
+            EvidenceItem(
+                item_id="ev-spoof#item2",
+                type="pcap_excerpt",
+                available=False,
+                reason="no_pcap",
+                provenance=Provenance(source="suricata_pcap", adapter="A"),
+            ),
+        ],
+        correlation=Correlation(level="corroborated", key="10.10.10.10+10.10.10.20+80"),
+    )
+    triage = rule_based_triage(bundle, settings)
+    assert triage.attack_hypothesis.label == "unknown"
+    assert triage.recommended_response.action == "none"

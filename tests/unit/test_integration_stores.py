@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import UTC, datetime, timedelta, timezone
 from ipaddress import IPv4Address
 from pathlib import Path
@@ -18,7 +19,14 @@ from soar.integration.normalize import (
     suricata_alert_to_normalized,
     zeek_record,
 )
-from soar.integration.transport import FileInfo, LocalFileTransport, SshSftpTransport, file_id
+from soar.integration.transport import (
+    FileInfo,
+    LocalFileTransport,
+    SshSftpTransport,
+    file_id,
+    parse_fingerprint,
+    tail_hash,
+)
 from soar.integration.zeek_store import ZeekStore
 
 
@@ -45,7 +53,11 @@ async def test_local_transport_and_file_id(tmp_path: Path) -> None:
     no_ino_empty = FileInfo(path=str(empty_file), inode=None, size=0)
     assert await file_id(transport, no_ino_empty) == "fp:empty"
     no_ino_data = FileInfo(path=str(data_file), inode=None, size=listed[0].size)
-    assert await file_id(transport, no_ino_data) == f"fp:{sha256_hex(sample_bytes)}"
+    expected_fid = f"fp:{len(sample_bytes)}:{sha256_hex(sample_bytes)}"
+    assert await file_id(transport, no_ino_data) == expected_fid
+    assert parse_fingerprint(expected_fid) == (len(sample_bytes), sha256_hex(sample_bytes))
+    assert await tail_hash(transport, str(data_file), len(sample_bytes)) == sha256_hex(sample_bytes)
+    assert await tail_hash(transport, str(data_file), 0) is None
 
 
 def test_ssh_sftp_transport_requires_known_hosts_and_is_readonly(tmp_path: Path) -> None:
@@ -244,3 +256,86 @@ def test_zeek_store_query_and_prune(tmp_path: Path) -> None:
         assert remaining == 2
     finally:
         store.close()
+
+
+def test_checkpoint_store_migrates_legacy_table_and_stores_tail_hash(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(db_path), isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        """
+        CREATE TABLE checkpoints (
+            stream TEXT PRIMARY KEY,
+            path TEXT NOT NULL,
+            file_id TEXT NOT NULL,
+            offset INTEGER NOT NULL CHECK (offset >= 0),
+            last_ts REAL
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO checkpoints (stream, path, file_id, offset, last_ts) VALUES (?, ?, ?, ?, ?)",
+        ("suricata:eve", "/nsm/suricata/eve-1.json", "fp:abc", 100, 1700000000.0),
+    )
+    conn.close()
+
+    store = CheckpointStore(db_path)
+    try:
+        cols = {str(r["name"]) for r in store.conn.execute("PRAGMA table_info(checkpoints)").fetchall()}
+        assert "tail_hash" in cols
+        legacy = store.get("suricata:eve")
+        assert legacy is not None
+        assert legacy.tail_hash is None
+        saved = store.set("suricata:eve", "/nsm/suricata/eve-1.json", "fp:100:abc", 100, 1700000000.0, "deadbeef")
+        assert saved.tail_hash == "deadbeef"
+        reloaded = store.get("suricata:eve")
+        assert reloaded is not None and reloaded.tail_hash == "deadbeef"
+    finally:
+        store.close()
+
+
+def test_dlq_redacts_secrets_and_normalize_rejects_bool_ports(tmp_path: Path) -> None:
+    dlq_path = tmp_path / "dlq_secret.jsonl"
+    dlq = DeadLetterQueue(dlq_path)
+    rec = dlq.write(
+        "zeek:ftp.log",
+        "/nsm/zeek/ftp.log",
+        10,
+        "bad json",
+        '{"password":"hunter2","uri":"/login?token=tok123","cmd":"PASS secretpw" broken',
+    )
+    assert rec is not None
+    raw_written = dlq_path.read_text(encoding="utf-8")
+    assert "hunter2" not in raw_written
+    assert "tok123" not in raw_written
+    assert "secretpw" not in raw_written
+    assert "[REDACTED]" in raw_written
+
+    eve_bool_port = {
+        "timestamp": "2026-12-01T10:00:05Z",
+        "event_type": "alert",
+        "src_ip": "10.10.10.10",
+        "src_port": True,
+        "dest_ip": "10.10.10.20",
+        "dest_port": False,
+        "proto": "TCP",
+        "alert": {"signature": "Test bool port", "signature_id": 9000011, "severity": 2},
+    }
+    norm = suricata_alert_to_normalized(eve_bool_port, "eve.json")
+    assert norm is not None
+    assert norm.src_port is None
+    assert norm.dst_port is None
+
+    z_bool = zeek_record(
+        "conn",
+        {
+            "ts": 1700000000.0,
+            "uid": "Ubool1",
+            "id.orig_h": "10.10.10.10",
+            "id.orig_p": True,
+            "id.resp_h": "10.10.10.20",
+            "id.resp_p": False,
+        },
+    )
+    assert z_bool["id.orig_p"] is None
+    assert z_bool["id.resp_p"] is None

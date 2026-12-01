@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import ipaddress
 import math
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from soar.common.crypto import canonical_json
 from soar.common.db import connect, transaction
 from soar.common.models import NormalizedAlert, OriginalRef
+from soar.integration.dlq import DeadLetterQueue
 
 _STATE_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS heuristic_state (
@@ -38,6 +44,19 @@ CREATE TABLE IF NOT EXISTS heuristic_windows (
 
 _RULE_FTP_530 = "ftp_530"
 _RULE_CONN_S0 = "conn_s0"
+_RULE_TO_LOG: dict[str, str] = {
+    _RULE_FTP_530: "ftp",
+    _RULE_CONN_S0: "conn",
+}
+
+
+@contextmanager
+def _maybe_transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    if conn.in_transaction:
+        yield conn
+    else:
+        with transaction(conn):
+            yield conn
 
 
 def _as_int(value: Any) -> int | None:
@@ -47,6 +66,25 @@ def _as_int(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _valid_ip(value: Any) -> str | None:
+    if value is None or isinstance(value, bool):
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError:
+        return None
+
+
+def _to_epoch(value: datetime | float | int) -> float:
+    if isinstance(value, datetime):
+        dt = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+        return dt.astimezone(UTC).timestamp()
+    return float(value)
 
 
 class ZeekHeuristics:
@@ -60,6 +98,7 @@ class ZeekHeuristics:
         s0_window_seconds: int = 10,
         s0_threshold: int = 100,
         late_window_seconds: int = 120,
+        dlq: DeadLetterQueue | None = None,
     ) -> None:
         if isinstance(db, sqlite3.Connection):
             self._conn = db
@@ -72,23 +111,31 @@ class ZeekHeuristics:
         self._s0_window_seconds = s0_window_seconds
         self._s0_threshold = s0_threshold
         self._late_window_seconds = late_window_seconds
-        with transaction(self._conn):
+        self._dlq = dlq
+        with _maybe_transaction(self._conn):
             self._conn.execute(_STATE_SCHEMA_SQL)
             self._conn.execute(_WINDOWS_SCHEMA_SQL)
 
-    def _update_watermark(self, ts: float) -> float:
+    @property
+    def conn(self) -> sqlite3.Connection:
+        """Expose underlying SQLite connection for co-located transactions."""
+        return self._conn
+
+    def _update_watermark(self, log_name: str, ts: float) -> float:
+        state_key = f"watermark:{log_name}"
         row = self._conn.execute(
-            "SELECT value FROM heuristic_state WHERE name = 'watermark'"
+            "SELECT value FROM heuristic_state WHERE name = ?",
+            (state_key,),
         ).fetchone()
         current = float(row["value"]) if row is not None else ts
         new_wm = max(current, ts)
         self._conn.execute(
             """
             INSERT INTO heuristic_state (name, value)
-            VALUES ('watermark', ?)
+            VALUES (?, ?)
             ON CONFLICT(name) DO UPDATE SET value = MAX(heuristic_state.value, excluded.value)
             """,
-            (new_wm,),
+            (state_key, new_wm),
         )
         return new_wm
 
@@ -148,24 +195,50 @@ class ZeekHeuristics:
             (new_count, first_uid, first_ts, last_ts, rule, orig_h, resp_h, resp_p, win_start),
         )
 
-    def add_record(self, rec: dict[str, Any]) -> None:
-        """Record a normalized Zeek event into heuristic windows and advance watermark."""
+    def add_record(
+        self,
+        rec: dict[str, Any],
+        *,
+        dlq: DeadLetterQueue | None = None,
+        path: str = "",
+    ) -> None:
+        """Record a normalized Zeek event into heuristic windows and advance per-log watermark."""
         ts = float(rec["ts"])
-        log_name = str(rec.get("log", ""))
-        orig_h = rec.get("id.orig_h")
-        resp_h = rec.get("id.resp_h")
+        raw_log = str(rec.get("log", ""))
+        log_name = raw_log[:-4] if raw_log.endswith(".log") else raw_log
+        raw_orig_h = rec.get("id.orig_h")
+        raw_resp_h = rec.get("id.resp_h")
         resp_p = _as_int(rec.get("id.resp_p"))
         uid = str(rec.get("uid") or "")
 
-        with transaction(self._conn):
-            self._update_watermark(ts)
-            if not orig_h or not resp_h or resp_p is None:
+        orig_ip = _valid_ip(raw_orig_h)
+        resp_ip = _valid_ip(raw_resp_h)
+        has_bad_orig = raw_orig_h is not None and str(raw_orig_h).strip() != "" and orig_ip is None
+        has_bad_resp = raw_resp_h is not None and str(raw_resp_h).strip() != "" and resp_ip is None
+        if has_bad_orig or has_bad_resp:
+            target_dlq = dlq if dlq is not None else self._dlq
+            if target_dlq is not None:
+                stream = f"zeek:{log_name}.log" if log_name else "zeek"
+                dlq_path = path or (f"{log_name}.log" if log_name else "zeek")
+                target_dlq.write(
+                    stream,
+                    dlq_path,
+                    0,
+                    f"invalid IP in zeek record: orig_h={raw_orig_h!r}, resp_h={raw_resp_h!r}",
+                    canonical_json(rec),
+                )
+            return
+
+        with _maybe_transaction(self._conn):
+            if log_name:
+                self._update_watermark(log_name, ts)
+            if orig_ip is None or resp_ip is None or resp_p is None:
                 return
             if log_name == "ftp" and _as_int(rec.get("reply_code")) == 530:
                 self._increment_window(
                     _RULE_FTP_530,
-                    str(orig_h),
-                    str(resp_h),
+                    orig_ip,
+                    resp_ip,
                     resp_p,
                     ts,
                     uid,
@@ -174,35 +247,34 @@ class ZeekHeuristics:
             elif log_name == "conn" and rec.get("conn_state") == "S0":
                 self._increment_window(
                     _RULE_CONN_S0,
-                    str(orig_h),
-                    str(resp_h),
+                    orig_ip,
+                    resp_ip,
                     resp_p,
                     ts,
                     uid,
                     self._s0_window_seconds,
                 )
 
-    def flush_closed(self) -> list[NormalizedAlert]:
-        """Close windows whose watermark exceeded window_end + late_window_seconds and emit alerts."""
+    def flush_closed(self, now: datetime | float | None = None) -> list[NormalizedAlert]:
+        """Close windows past per-log watermark or wall-clock *now* + late_window_seconds."""
+        now_epoch = datetime.now(UTC).timestamp() if now is None else _to_epoch(now)
         alerts: list[NormalizedAlert] = []
-        with transaction(self._conn):
-            wm_row = self._conn.execute(
-                "SELECT value FROM heuristic_state WHERE name = 'watermark'"
-            ).fetchone()
-            if wm_row is None:
-                return []
-            watermark = float(wm_row["value"])
-            cutoff = watermark - self._late_window_seconds
+        with _maybe_transaction(self._conn):
+            wm_rows = self._conn.execute(
+                "SELECT name, value FROM heuristic_state WHERE name LIKE 'watermark:%'"
+            ).fetchall()
+            watermarks: dict[str, float] = {
+                str(r["name"]): float(r["value"]) for r in wm_rows
+            }
 
             rows = self._conn.execute(
                 """
                 SELECT rule, orig_h, resp_h, resp_p, window_start, window_end,
                        count, first_uid, first_ts, last_ts
                 FROM heuristic_windows
-                WHERE closed = 0 AND window_end < ?
+                WHERE closed = 0
                 ORDER BY window_start ASC, rule ASC, orig_h ASC, resp_h ASC, resp_p ASC
-                """,
-                (cutoff,),
+                """
             ).fetchall()
 
             for row in rows:
@@ -215,6 +287,12 @@ class ZeekHeuristics:
                 count = int(row["count"])
                 first_uid = str(row["first_uid"])
                 first_ts = float(row["first_ts"])
+
+                log_name = _RULE_TO_LOG.get(rule, "")
+                wm = watermarks.get(f"watermark:{log_name}")
+                effective_time = max(now_epoch, wm) if wm is not None else now_epoch
+                if effective_time <= win_end + self._late_window_seconds:
+                    continue
 
                 self._conn.execute(
                     """
@@ -247,8 +325,8 @@ class ZeekHeuristics:
                         "window_end": win_end,
                     }
                 )
-                alerts.append(
-                    NormalizedAlert(
+                try:
+                    alert = NormalizedAlert(
                         source="zeek",
                         original_ref=OriginalRef(sid_or_uid=sid_or_uid, index_or_file=log_file),
                         event_time=datetime.fromtimestamp(first_ts, tz=UTC),
@@ -264,13 +342,21 @@ class ZeekHeuristics:
                         community_id=None,
                         flow_id=None,
                     )
-                )
+                except (ValidationError, ValueError) as exc:
+                    if self._dlq is not None:
+                        self._dlq.write(f"zeek:{log_file}", log_file, 0, f"heuristic invalid alert: {exc}", excerpt)
+                    continue
+                alerts.append(alert)
         return alerts
 
-    def ingest(self, rec: dict[str, Any]) -> list[NormalizedAlert]:
+    def ingest(
+        self,
+        rec: dict[str, Any],
+        now: datetime | float | None = None,
+    ) -> list[NormalizedAlert]:
         """Convenience method to record one Zeek event and flush any newly closed windows."""
         self.add_record(rec)
-        return self.flush_closed()
+        return self.flush_closed(now=now)
 
     def close(self) -> None:
         """Close the SQLite connection if owned by this heuristic engine."""

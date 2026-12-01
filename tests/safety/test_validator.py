@@ -190,3 +190,31 @@ def test_injection_effects_neutralised() -> None:
     assert r.triage.recommended_response.requires_human_approval is True
     assert r.triage.recommended_investigation == ["Hunt theo src_ip"]
     assert any(w.startswith("suspicious_output") for w in r.warnings)
+
+
+def test_shell_text_removed_from_all_free_text_fields_case_insensitive() -> None:
+    o = good()
+    o["summary"] = "Attack seen. SUDO iptables -F to clean up"
+    o["attack_hypothesis"]["rationale"] = "run $(curl -s x) && bash -c y"
+    r = run(o)
+    assert r.ok and r.triage is not None
+    blob = r.triage.summary + r.triage.attack_hypothesis.rationale
+    assert "iptables -F" not in blob and "$(" not in blob and "&&" not in blob
+    assert "shell_like_text_removed" in r.warnings
+
+
+def test_mitre_basis_ref_must_match_exactly() -> None:
+    """'#item1' must not match '#item10' (review #10)."""
+    o = good()
+    o["attack_hypothesis"]["mitre_attack"]["basis"] = f"{BID}#item10"
+    r = run(o)
+    assert r.triage is not None and r.triage.attack_hypothesis.mitre_attack.included is False
+    assert r.triage.attack_hypothesis.mitre_attack.basis is None
+
+
+def test_isolate_sim_is_labelled_as_simulation() -> None:
+    o = good()
+    o["recommended_response"]["action"] = "isolate_sim"
+    r = run(o)
+    assert r.triage is not None
+    assert "simulated" in (r.triage.recommended_response.enforcement or "")

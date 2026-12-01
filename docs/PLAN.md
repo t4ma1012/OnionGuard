@@ -24,7 +24,7 @@ Quy ước chung cho mọi task (Gemini phải theo):
 - [x] T4b [CLAUDE] Phase 3 lõi an toàn: `soar/ai/{validator,triage}.py` + tests safety (TC09-AI, TC10-AI, TC15, injection).
       Validator schema + ngữ nghĩa (refs tồn tại, MITRE chỉ khi included+basis hợp lệ, IP copy từ alert/inventory, ép approval=true, calibrated=false, cờ PCAP → missing_information). Lỗi → 1 lần repair → `triage_failed` + audit.
       Test: TC15, TC09 (phần AI), injection fixture không đổi kết luận/không thêm action.
-- [ ] T5 [CLAUDE] Kiểm tra tổng, review cuối (Gemini), GIAI_THICH, báo kết quả.
+- [x] T5 [CLAUDE] Kiểm tra tổng, review cuối (Gemini), GIAI_THICH, báo kết quả.
 
 Thứ tự: tuần tự (T2 phụ thuộc T1, T3 phụ thuộc T2, T4 phụ thuộc T3).
 Model: chỉ có Gemini Hydrogen (`agy models` không có Neon/Carbon) → mọi task [GEMINI] dùng `gemini-4-hydrogen-high`.

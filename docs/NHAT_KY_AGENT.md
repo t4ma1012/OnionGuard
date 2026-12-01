@@ -47,3 +47,15 @@
 | 12-02 00:57 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && sed -i 's#mypy --strict soar/common#mypy --s… |  |
 | 12-02 00:57 | Gemini:agy | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && S=/tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-… |  |
 | 12-02 01:01 | Gemini:agy | S=/tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-m-ng-m-y-t-nh-n-ng-cao-----n-LT/00d38493-7bd8-4587-b7cd-9fb8086b2… |  |
+| 12-02 01:02 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' import re p='soar/common/a… |  |
+| 12-02 01:02 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv/bin/python -m pytest -q tests/unit/tes… |  |
+| 12-02 01:02 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' p='tests/unit/test_ai_prom… |  |
+| 12-02 01:02 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' p='soar/ai/validator.py'; … |  |
+| 12-02 01:03 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' p='soar/common/config.py';… |  |
+| 12-02 01:12 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && tail -3 /tmp/claude-1000/-mnt-d-HK3-NT534-An… |  |
+| 12-02 01:12 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv/bin/ruff check soar tests --fix -q; se… |  |
+| 12-02 01:13 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && sed -i '133s/assert "password" not in serial… |  |
+| 12-02 01:13 | Gemini:agy | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && S=/tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-… |  |
+| 12-02 01:13 | claude | tạo docs/GIAI_THICH/2026-12-02-phase-0-2-3-ai-soar.md |  |
+| 12-02 01:13 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && cat > docs/CAU_HOI.md <<'EOF' # Câu hỏi chờ … |  |
+| 12-02 01:15 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && tail -12 /tmp/claude-1000/-mnt-d-HK3-NT534-A… |  |

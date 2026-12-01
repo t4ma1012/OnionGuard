@@ -29,11 +29,17 @@ _HTTP_PORTS = frozenset({80, 443, 8080})
 
 
 def _is_s0_heuristic(alert: NormalizedAlert) -> bool:
-    if alert.original_ref.sid_or_uid.startswith("heuristic:conn_s0:"):
-        return True
-    if "conn_s0" in alert.raw_excerpt:
-        return True
-    return "(S0)" in alert.signature
+    return (
+        alert.source == "zeek"
+        and alert.original_ref.sid_or_uid.startswith("heuristic:conn_s0:")
+    )
+
+
+def _mark_size_cap_note(item: EvidenceItem) -> None:
+    if not item.note:
+        item.note = "size_cap"
+    elif "size_cap" not in item.note:
+        item.note = f"{item.note}; size_cap"
 
 
 def _sanitize_ftp_record(rec: dict[str, Any]) -> dict[str, Any]:
@@ -207,14 +213,26 @@ class EvidenceBuilder:
 
         src = str(alert.src_ip)
         dst = str(alert.dst_ip)
+        sport = alert.src_port
         dport = alert.dst_port
+        alert_ips = {src, dst}
 
         def _tuple_differs(orig_h: Any, resp_h: Any, resp_p: Any) -> bool:
-            if orig_h is not None and str(orig_h) != src:
+            if orig_h is not None and resp_h is not None:
+                o_str = str(orig_h)
+                r_str = str(resp_h)
+                if {o_str, r_str} != alert_ips:
+                    return True
+                if o_str == src and r_str == dst:
+                    if dport is not None and resp_p is not None and int(resp_p) != dport:
+                        return True
+                    return False
+                if sport is not None and resp_p is not None and int(resp_p) != sport:
+                    return True
+                return False
+            if orig_h is not None and str(orig_h) not in alert_ips:
                 return True
-            if resp_h is not None and str(resp_h) != dst:
-                return True
-            if dport is not None and resp_p is not None and int(resp_p) != dport:
+            if resp_h is not None and str(resp_h) not in alert_ips:
                 return True
             return False
 
@@ -255,7 +273,7 @@ class EvidenceBuilder:
                 new_len = len(largest.data) // 2
                 largest.data = largest.data[:new_len]
                 largest.truncated = True
-                largest.note = "size_cap"
+                _mark_size_cap_note(largest)
                 continue
 
             b64_candidates = [
@@ -270,7 +288,7 @@ class EvidenceBuilder:
                 largest_b64.data_b64 = base64.b64encode(trimmed).decode("ascii") if trimmed else ""
                 largest_b64.bytes_included = len(trimmed)
                 largest_b64.truncated = True
-                largest_b64.note = "size_cap"
+                _mark_size_cap_note(largest_b64)
                 continue
 
             excerpt_candidates = [
@@ -289,7 +307,11 @@ class EvidenceBuilder:
                 excerpt = largest_ex.data["raw_excerpt"]
                 largest_ex.data["raw_excerpt"] = excerpt[: len(excerpt) // 2]
                 largest_ex.truncated = True
-                largest_ex.note = "size_cap"
+                _mark_size_cap_note(largest_ex)
+                continue
+
+            if bundle.alert.raw_excerpt:
+                bundle.alert.raw_excerpt = bundle.alert.raw_excerpt[: len(bundle.alert.raw_excerpt) // 2]
                 continue
 
             break
@@ -368,18 +390,35 @@ class EvidenceBuilder:
 
         # Port-specific detailed Zeek log item
         if alert.dst_port == 21:
-            ftp_rows, ftp_total = self._zeek_store.query(
+            all_ftp_rows, ftp_total = self._zeek_store.query(
                 "ftp",
                 orig_h=src_ip,
                 resp_h=dst_ip,
                 resp_p=21,
                 t_from=t_from,
                 t_to=t_to,
-                limit=max_items,
+                limit=_CONN_SUMMARY_LIMIT,
             )
-            zeek_rows_seen.extend(ftp_rows)
+            reply_code_counts: dict[str, int] = {}
+            for row in all_ftp_rows:
+                code = row.get("reply_code")
+                if code is not None and not isinstance(code, bool):
+                    try:
+                        code_key = str(int(code))
+                    except (TypeError, ValueError):
+                        code_key = str(code)
+                else:
+                    code_key = "UNKNOWN"
+                reply_code_counts[code_key] = reply_code_counts.get(code_key, 0) + 1
+            ftp_rows = all_ftp_rows[:max_items]
+            zeek_rows_seen.extend(all_ftp_rows)
             clean_ftp = [_sanitize_ftp_record(r) for r in ftp_rows]
-            ftp_prov = Provenance(source="zeek", path=self._zeek_path("ftp.log"), adapter="A")
+            ftp_prov = Provenance(
+                source="zeek",
+                path=self._zeek_path("ftp.log"),
+                adapter="A",
+                extra={"reply_code_counts": reply_code_counts} if ftp_total > 0 else {},
+            )
             if ftp_total == 0:
                 items.append(
                     EvidenceItem(

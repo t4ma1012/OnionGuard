@@ -25,7 +25,13 @@ ENFORCEMENT_TEXT = (
 )
 # Output text that tries to bypass the human/policy gate, or looks like a shell command.
 SUSPICIOUS_RE = re.compile(r"auto[\s_-]?approv|skip (the )?approval|without (human )?approval", re.I)
-SHELL_RE = re.compile(r"\$\(|`|&&|\b(sudo|iptables|curl|wget|bash|chmod)\b|\brm\s+-|\bnc\s+-")
+SHELL_RE = re.compile(
+    r"\$\(|&&|\|\||\bsudo\s+\S|\biptables\s+-|\bcurl\s+-|\bwget\s+\S|\bbash\s+-c|\bchmod\s+\S"
+    r"|\brm\s+-|\bnc\s+-|\bsh\s+-c",
+    re.I,
+)
+REF_RE = re.compile(r"ev-bundle-[\w-]+#item\d+")
+SIM_ENFORCEMENT_TEXT = "simulated containment only — no rule is applied"
 MAX_TEXT = 2000
 
 
@@ -126,10 +132,10 @@ def validate_triage(raw: str, bundle: EvidenceBundle, settings: Settings) -> Val
     # --- code-enforced safety fields (never trusted from the LLM) ---
     m = t.attack_hypothesis.mitre_attack
     if m.included:
-        basis_ok = bool(m.basis) and any(i in (m.basis or "") for i in available)
+        basis_ok = bool(set(REF_RE.findall(m.basis or "")) & available)
         if not (m.technique_id and MITRE_ID_RE.match(m.technique_id) and basis_ok):
             res.warnings.append("mitre_downgraded: included=true without valid technique_id/basis item")
-            m.included, m.technique_id = False, None
+            m.included, m.technique_id, m.basis = False, None, None
     elif m.technique_id is not None:
         res.warnings.append("mitre_technique_cleared: included=false")
         m.technique_id = None
@@ -156,7 +162,7 @@ def validate_triage(raw: str, bundle: EvidenceBundle, settings: Settings) -> Val
                 res.warnings.append(f"ip_overwritten: LLM gave {llm_ips}, code used alert+inventory")
             for k, v in params.items():
                 setattr(rr, k, v)
-            rr.enforcement = ENFORCEMENT_TEXT
+            rr.enforcement = ENFORCEMENT_TEXT if rr.action == "propose_contain_ip" else SIM_ENFORCEMENT_TEXT
     if rr.action == "none":
         rr.target_host_id = rr.management_ip = rr.lab_ip = rr.block_src_ip = None
         rr.enforcement = None
@@ -166,6 +172,19 @@ def validate_triage(raw: str, bundle: EvidenceBundle, settings: Settings) -> Val
     if len(kept) != len(t.recommended_investigation):
         res.warnings.append("shell_like_investigation_removed")
     t.recommended_investigation = kept
+
+    # Free-text fields are displayed only; still strip command-like text so none is ever forwarded.
+    def scrub(x: str) -> str:
+        if SHELL_RE.search(x):
+            res.warnings.append("shell_like_text_removed")
+            return SHELL_RE.sub("[removed: command-like text]", x)
+        return x
+
+    t.summary = scrub(t.summary)
+    t.attack_hypothesis.rationale = scrub(t.attack_hypothesis.rationale)
+    t.related_network_context = scrub(t.related_network_context)
+    t.severity.basis = scrub(t.severity.basis)
+    t.missing_information = [scrub(x) for x in t.missing_information]
 
     texts = [t.summary, t.attack_hypothesis.rationale, t.related_network_context, *kept]
     if any(SUSPICIOUS_RE.search(x) for x in texts):

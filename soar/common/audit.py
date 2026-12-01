@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -215,13 +214,9 @@ def main(argv: list[str] | None = None) -> int:
                 or os.environ.get("SOAR_HMAC_KEY", "").strip()
             )
             if not has_key:
-                print(
-                    "WARNING: checkpoint file exists but no HMAC key configured; "
-                    "skipping checkpoint HMAC verification",
-                    file=sys.stderr,
-                )
-                print("OK (chain verified; checkpoints skipped)")
-                return 0
+                # Fail closed: without the key, a fully rewritten chain would look valid.
+                print("FAIL: checkpoint file exists but no HMAC key configured (set SOAR_HMAC_KEY_FILE)")
+                return 1
             try:
                 key = load_hmac_key()
             except Exception as exc:

@@ -59,7 +59,7 @@ class TriageService:
             res = validate_triage(resp.text, bundle, self.settings)
             if res.ok:
                 return self._finish(bundle, self._ok("ok", res, rag_chunks, out))
-            out.errors = [f"attempt {attempt}: {e}" for e in res.errors]
+            out.errors += [f"attempt {attempt}: {e}" for e in res.errors]
             out.usage[-1]["output_sha256"] = sha256_hex(resp.text)
             user = parts.user + "\n\n" + build_repair_prompt(resp.text, res.errors, parts.nonce)
         return self._finish(bundle, out)
@@ -81,7 +81,7 @@ class TriageService:
         out: TriageOutcome,
     ) -> TriageOutcome:
         assert res.triage is not None
-        if rag_chunks is not None and not rag_chunks and NO_KB_CONTEXT not in res.triage.missing_information:
+        if not rag_chunks and NO_KB_CONTEXT not in res.triage.missing_information:
             res.triage.missing_information.append(NO_KB_CONTEXT)
         out.status, out.triage, out.errors = status, res.triage, []
         out.warnings = [*out.warnings, *res.warnings]

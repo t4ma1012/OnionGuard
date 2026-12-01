@@ -75,3 +75,17 @@ def test_settings_forbids_extra_fields(tmp_path: Path) -> None:
     )
     with pytest.raises(ValidationError):
         load_settings(cfg)
+
+
+def test_settings_rejects_overlapping_nets_and_misplaced_inventory() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    from soar.common.config import InventoryHost, Settings
+
+    base = {"so_host": "10.10.1.2", "so_user": "soar-reader", "ssh_key_path": "/k"}
+    with pytest.raises(ValidationError):
+        Settings(**base, lab_cidr="10.10.0.0/16", mgmt_cidr="10.10.1.0/24")
+    with pytest.raises(ValidationError):
+        Settings(**base, inventory=[InventoryHost(target_host_id="VIC", management_ip="10.10.10.20",
+                                                  lab_ip="10.10.1.20")])

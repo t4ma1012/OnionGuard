@@ -9,6 +9,7 @@ from typing import Any
 
 import structlog
 
+from soar.ai.redact import redact_text
 from soar.common.crypto import canonical_json
 
 _LOGGER = structlog.get_logger(__name__)
@@ -32,13 +33,14 @@ class DeadLetterQueue:
         """Record an unparseable log line truncated to *max_raw_chars* without raising."""
         try:
             raw_text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw
+            redacted_raw, _ = redact_text(raw_text)
             record: dict[str, Any] = {
                 "ts": datetime.now(UTC).isoformat(),
                 "stream": stream,
                 "path": path,
                 "offset": offset,
                 "error": error,
-                "raw": raw_text[: self._max_raw_chars],
+                "raw": redacted_raw[: self._max_raw_chars],
             }
             self.path.parent.mkdir(parents=True, exist_ok=True)
             line = canonical_json(record) + "\n"

@@ -8,7 +8,16 @@ from typing import Any
 
 import structlog
 
-_SENSITIVE_SUBSTRINGS = ("key", "token", "secret", "password")
+_SENSITIVE_SUBSTRINGS = (
+    "key",
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "authorization",
+    "cookie",
+    "credential",
+)
 
 
 def _is_sensitive_key(key: str) -> bool:

@@ -7,6 +7,7 @@ import math
 from datetime import UTC, datetime
 from typing import Any
 
+from soar.ai.redact import redact_text
 from soar.common.crypto import canonical_json
 from soar.common.models import NormalizedAlert, OriginalRef
 
@@ -25,6 +26,12 @@ _ZEEK_LOG_FIELDS: dict[str, tuple[str, ...]] = {
     "files": ("fuid", "mime_type", "filename", "total_bytes", "md5", "sha1"),
     "dns": ("query", "qtype_name", "rcode_name", "answers"),
 }
+
+
+def _parse_port(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    return int(value)
 
 
 def _parse_iso_utc(raw_ts: Any) -> datetime:
@@ -85,11 +92,12 @@ def suricata_alert_to_normalized(rec: dict[str, Any], file: str) -> NormalizedAl
     if src_ip is None or dest_ip is None:
         raise ValueError("Suricata alert missing 'src_ip' or 'dest_ip'")
 
-    src_port = rec.get("src_port")
-    dest_port = rec.get("dest_port")
+    src_port = _parse_port(rec.get("src_port"))
+    dest_port = _parse_port(rec.get("dest_port"))
     severity = alert_obj.get("severity")
     flow_id = rec.get("flow_id")
     community_id = rec.get("community_id")
+    redacted_excerpt, _ = redact_text(canonical_json(rec))
 
     return NormalizedAlert(
         source="suricata",
@@ -97,12 +105,12 @@ def suricata_alert_to_normalized(rec: dict[str, Any], file: str) -> NormalizedAl
         event_time=event_time,
         src_ip=src_ip,
         dst_ip=dest_ip,
-        src_port=int(src_port) if src_port is not None else None,
-        dst_port=int(dest_port) if dest_port is not None else None,
+        src_port=src_port,
+        dst_port=dest_port,
         protocol=proto.strip().lower(),
         signature=signature,
         severity_raw=str(severity) if severity is not None else None,
-        raw_excerpt=canonical_json(rec)[:4096],
+        raw_excerpt=redacted_excerpt[:4096],
         community_id=str(community_id) if community_id is not None else None,
         flow_id=str(flow_id) if flow_id is not None else None,
     )
@@ -143,14 +151,16 @@ def _get_endpoint(rec: dict[str, Any], flat_key: str, nested_key: str) -> Any:
 def zeek_record(log_type: str, rec: dict[str, Any]) -> dict[str, Any]:
     """Extract a minimal allowlisted Zeek record dict, always stripping ftp 'password'."""
     log_name = log_type[:-4] if log_type.endswith(".log") else log_type
+    orig_p = _get_endpoint(rec, "id.orig_p", "orig_p")
+    resp_p = _get_endpoint(rec, "id.resp_p", "resp_p")
     out: dict[str, Any] = {
         "log": log_name,
         "uid": rec.get("uid"),
         "ts": parse_zeek_ts(rec["ts"]),
         "id.orig_h": _get_endpoint(rec, "id.orig_h", "orig_h"),
-        "id.orig_p": _get_endpoint(rec, "id.orig_p", "orig_p"),
+        "id.orig_p": None if isinstance(orig_p, bool) else orig_p,
         "id.resp_h": _get_endpoint(rec, "id.resp_h", "resp_h"),
-        "id.resp_p": _get_endpoint(rec, "id.resp_p", "resp_p"),
+        "id.resp_p": None if isinstance(resp_p, bool) else resp_p,
     }
     if rec.get("community_id") is not None:
         out["community_id"] = rec["community_id"]

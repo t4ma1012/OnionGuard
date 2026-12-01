@@ -1,5 +1,6 @@
 # Tiến độ (mới nhất ở trên)
 ngày giờ | task | ai làm | kết quả | file
+2026-12-02 01:15 | Review cuối + sửa lỗi review | Gemini:hydrogen/high review+sửa integration; Claude sửa validator/triage/audit/prompt/config | đạt 104 test, lint+mypy sạch | docs/critiques/review-cuoi.md
 2026-12-02 00:57 | T4b validator + triage + safety tests | Claude | đạt (85 test tổng) | soar/ai/{validator,triage}.py, tests/safety
 2026-12-02 00:57 | T4a Phase 3 prompt/sanitize/redact/llm/fallback | Gemini:hydrogen/high (+Claude sửa 3 lỗi mypy) | đạt | soar/ai
 2026-12-02 00:49 | T3 Phase 2b evidence bundle | Gemini:hydrogen/high | đạt (61 test tổng) | soar/integration/{evidence,pcap,service,adapter_b_es,adapter_c_connect}.py

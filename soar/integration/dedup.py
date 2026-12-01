@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -61,6 +63,15 @@ def _to_epoch(ts: float | datetime) -> float:
     return float(ts)
 
 
+@contextmanager
+def _maybe_transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    if conn.in_transaction:
+        yield conn
+    else:
+        with transaction(conn):
+            yield conn
+
+
 class DedupStore:
     """Atomic SQLite store tracking seen deduplication keys."""
 
@@ -71,14 +82,41 @@ class DedupStore:
         else:
             self._conn = connect(db)
             self._owns_conn = True
-        with transaction(self._conn):
+        with _maybe_transaction(self._conn):
             self._conn.execute(_SCHEMA_SQL)
             self._conn.execute(_INDEX_SQL)
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        """Expose underlying SQLite connection for co-located transactions."""
+        return self._conn
+
+    def is_seen(self, key: str) -> bool:
+        """Return True if *key* is already recorded in the dedup table."""
+        row = self._conn.execute("SELECT 1 FROM seen WHERE key = ?", (key,)).fetchone()
+        return row is not None
+
+    def mark_seen_many(self, entries: Sequence[tuple[str, float | datetime | None]]) -> list[str]:
+        """Record *(key, seen_at)* pairs inside the current or new transaction; return newly added keys."""
+        if not entries:
+            return []
+        added: list[str] = []
+        now_ts = time.time()
+        with _maybe_transaction(self._conn):
+            for key, seen_at in entries:
+                ts_val = now_ts if seen_at is None else _to_epoch(seen_at)
+                cur = self._conn.execute(
+                    "INSERT OR IGNORE INTO seen (key, seen_at) VALUES (?, ?)",
+                    (key, ts_val),
+                )
+                if cur.rowcount == 1:
+                    added.append(key)
+        return added
 
     def check_and_add(self, key: str, seen_at: float | datetime | None = None) -> bool:
         """Atomically record *key*; return True if new, False if already seen."""
         ts_val = time.time() if seen_at is None else _to_epoch(seen_at)
-        with transaction(self._conn):
+        with _maybe_transaction(self._conn):
             cur = self._conn.execute(
                 "INSERT OR IGNORE INTO seen (key, seen_at) VALUES (?, ?)",
                 (key, ts_val),
@@ -88,7 +126,7 @@ class DedupStore:
     def prune(self, older_than: float | datetime) -> int:
         """Delete seen entries with ``seen_at < older_than`` and return rows removed."""
         cutoff = _to_epoch(older_than)
-        with transaction(self._conn):
+        with _maybe_transaction(self._conn):
             cur = self._conn.execute("DELETE FROM seen WHERE seen_at < ?", (cutoff,))
             return cur.rowcount
 

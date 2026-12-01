@@ -162,7 +162,7 @@ def test_cli_verify_exit_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert res_ckpt_bad.returncode == 1
     assert "FAIL" in res_ckpt_bad.stdout
 
-    # 4. With checkpoint and no key -> exit 0 + warning
+    # 4. With checkpoint and no key -> fail closed (exit 1)
     monkeypatch.delenv("SOAR_HMAC_KEY", raising=False)
     res_no_key = subprocess.run(
         [sys.executable, "-m", "soar.common.audit", "verify", str(log_path)],
@@ -170,8 +170,8 @@ def test_cli_verify_exit_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         text=True,
         check=False,
     )
-    assert res_no_key.returncode == 0
-    assert "WARNING" in res_no_key.stderr
+    assert res_no_key.returncode == 1
+    assert "FAIL" in res_no_key.stdout
 
     # 5. Tampered audit log -> exit 1
     lines = log_path.read_text(encoding="utf-8").splitlines()

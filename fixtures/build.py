@@ -120,7 +120,7 @@ def build_so_tree(root: Path, base_time: datetime | None = None) -> dict[str, Pa
     ]
     eve_live_path.write_text("\n".join(live_eve_lines) + "\n", encoding="utf-8")
 
-    # 3. Zeek ftp.log (UC02: 30 USER/PASS 530 lines over 50s, including password field to verify drop)
+    # 3. Zeek ftp.log (UC02: 30 USER 331 / PASS 530 lines over 50s, including password field to verify drop)
     ftp_log_path = zeek_dir / "ftp.log"
     ftp_lines: list[str] = ["# Zeek JSON ftp.log fixture"]
     base_epoch = base.timestamp()
@@ -138,8 +138,8 @@ def build_so_tree(root: Path, base_time: datetime | None = None) -> dict[str, Pa
             "password": f"secret_pw_{idx}",
             "command": cmd,
             "arg": "admin" if cmd == "USER" else "<redacted>",
-            "reply_code": 530,
-            "reply_msg": "Login incorrect.",
+            "reply_code": 331 if cmd == "USER" else 530,
+            "reply_msg": "Please specify the password." if cmd == "USER" else "Login incorrect.",
         }
         ftp_lines.append(json.dumps(rec, separators=(",", ":")))
     ftp_log_path.write_text("\n".join(ftp_lines) + "\n", encoding="utf-8")

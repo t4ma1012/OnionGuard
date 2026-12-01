@@ -315,6 +315,8 @@ class ActionRecord(StrictModel):
     def _validate_action_record(self) -> Self:
         if self.block_src_ip == self.management_ip:
             raise ValueError("block_src_ip must not equal management_ip")
+        if self.block_src_ip == self.lab_ip:
+            raise ValueError("block_src_ip must not equal lab_ip (victim would block itself)")
         if not self.rule_ref:
             self.rule_ref = f"SOAR-{self.action_id}"
         return self

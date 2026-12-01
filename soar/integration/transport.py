@@ -15,6 +15,7 @@ import asyncssh
 from soar.common.crypto import sha256_hex
 
 _FINGERPRINT_BYTES = 512
+_TAIL_CHECK_BYTES = 64
 
 
 @dataclass(frozen=True)
@@ -52,7 +53,7 @@ class Transport(Protocol):
 
 
 async def file_id(transport: Transport, info: FileInfo) -> str:
-    """Compute a stable file identifier from inode (when available) or 512-byte prefix hash."""
+    """Compute a stable file identifier from inode (when available) or length-tagged prefix hash."""
     if info.inode is not None:
         return f"ino:{info.inode}"
     if info.size <= 0:
@@ -60,7 +61,40 @@ async def file_id(transport: Transport, info: FileInfo) -> str:
     head = await transport.read(info.path, 0, _FINGERPRINT_BYTES)
     if not head:
         return "fp:empty"
-    return f"fp:{sha256_hex(head)}"
+    return f"fp:{len(head)}:{sha256_hex(head)}"
+
+
+def parse_fingerprint(fid: str) -> tuple[int, str] | None:
+    """Parse ``fp:<len>:<sha256>`` into ``(prefix_len, sha256)``, or None if not length-tagged."""
+    if not fid.startswith("fp:"):
+        return None
+    parts = fid.split(":", 2)
+    if len(parts) != 3:
+        return None
+    try:
+        prefix_len = int(parts[1])
+    except ValueError:
+        return None
+    if prefix_len <= 0 or not parts[2]:
+        return None
+    return (prefix_len, parts[2])
+
+
+async def tail_hash(
+    transport: Transport,
+    path: str,
+    offset: int,
+    tail_bytes: int = _TAIL_CHECK_BYTES,
+) -> str | None:
+    """Compute SHA-256 of up to *tail_bytes* immediately preceding *offset*."""
+    if offset <= 0:
+        return None
+    start = max(0, offset - tail_bytes)
+    length = offset - start
+    chunk = await transport.read(path, start, length)
+    if len(chunk) != length:
+        return None
+    return sha256_hex(chunk)
 
 
 class LocalFileTransport:

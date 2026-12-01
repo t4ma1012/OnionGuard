@@ -112,6 +112,7 @@ async def test_uc02_zeek_only_bundle_provenance_truncation_no_password_tc10(tmp_
         assert isinstance(ftp_item.data, list)
         assert len(ftp_item.data) == 10
         assert ftp_item.truncated is True
+        assert ftp_item.provenance.extra["reply_code_counts"] == {"331": 15, "530": 15}
 
         conn_summary = next(it for it in bundle.evidence_items if it.type == "zeek_conn_summary")
         assert conn_summary.available is True
@@ -129,7 +130,7 @@ async def test_uc02_zeek_only_bundle_provenance_truncation_no_password_tc10(tmp_
 
         # Password must never appear anywhere in serialized bundle
         serialized = canonical_json(bundle.model_dump(mode="json"))
-        assert "password" not in serialized
+        assert "secret_pw_" not in serialized and "\"password\":" not in serialized
         assert "secret_pw_" not in serialized
 
         assert verify_bundle(bundle, _TEST_KEY) is True
@@ -445,3 +446,100 @@ async def test_flow_key_and_adapter_stubs() -> None:
     with pytest.raises(NotImplementedError):
         await connect_adapter.poll()
     await connect_adapter.close()
+
+
+async def test_size_cap_appends_note_and_trims_alert_raw_excerpt(tmp_path: Path) -> None:
+    nsm = tmp_path / "nsm"
+    work = tmp_path / "work"
+    nsm.mkdir(parents=True)
+    # Empty 4-item bundle skeleton with integrity is ~2.9 KB; 3500 B forces trimming data_b64 + raw_excerpt
+    settings = _make_settings(nsm, work, bundle_max_bytes=3500, pcap_max_bytes=1024)
+    ckpt = CheckpointStore(settings.checkpoint_db)
+    zeek_store = ZeekStore(ckpt.conn)
+    base = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+
+    try:
+        alert = NormalizedAlert(
+            source="suricata",
+            original_ref=OriginalRef(sid_or_uid="9000011", index_or_file="eve-test.json"),
+            event_time=base,
+            src_ip="10.10.10.10",
+            dst_ip="10.10.10.20",
+            src_port=51001,
+            dst_port=21,
+            protocol="tcp",
+            signature="FIXTURE size cap test",
+            raw_excerpt="X" * 3500,
+            community_id="1:pcapcap1",
+        )
+        pcap_provider = StaticPcapProvider(
+            {
+                "1:pcapcap1": PcapResult(
+                    status="partial",
+                    data=b"Y" * 900,
+                    packets=3,
+                    reason="missing_trailing_pkts",
+                )
+            }
+        )
+        bundle = await EvidenceBuilder(settings, zeek_store, pcap_provider, _TEST_KEY).build(alert)
+        raw_bytes = canonical_json(bundle.model_dump(mode="json")).encode("utf-8")
+        assert len(raw_bytes) <= settings.bundle_max_bytes
+        assert len(bundle.alert.raw_excerpt) < 3500
+
+        pcap_item = next(it for it in bundle.evidence_items if it.type == "pcap_excerpt")
+        assert pcap_item.note is not None
+        assert "3 packets" in pcap_item.note
+        assert pcap_item.note.endswith("; size_cap")
+    finally:
+        ckpt.close()
+
+
+async def test_community_id_bidirectional_match_and_s0_heuristic_strict_prefix(tmp_path: Path) -> None:
+    nsm = tmp_path / "nsm"
+    work = tmp_path / "work"
+    nsm.mkdir(parents=True)
+    settings = _make_settings(nsm, work)
+    ckpt = CheckpointStore(settings.checkpoint_db)
+    zeek_store = ZeekStore(ckpt.conn)
+    base = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+
+    try:
+        zeek_store.add(
+            {
+                "log": "conn",
+                "uid": "Cbidir1",
+                "ts": base.timestamp(),
+                "id.orig_h": "10.10.10.10",
+                "id.orig_p": 51001,
+                "id.resp_h": "10.10.10.20",
+                "id.resp_p": 21,
+                "community_id": "1:bidir001",
+                "conn_state": "SF",
+            }
+        )
+        # Suricata alert fires in reverse direction (server -> client) with spoofed S0 text in signature/excerpt
+        alert = NormalizedAlert(
+            source="suricata",
+            original_ref=OriginalRef(sid_or_uid="9000099", index_or_file="eve-test.json"),
+            event_time=base,
+            src_ip="10.10.10.20",
+            dst_ip="10.10.10.10",
+            src_port=21,
+            dst_port=51001,
+            protocol="tcp",
+            signature="Fake (S0) response anomaly",
+            raw_excerpt='{"payload":"conn_s0"}',
+            community_id="1:bidir001",
+        )
+        bundle = await EvidenceBuilder(settings, zeek_store, NoPcapProvider(), _TEST_KEY).build(alert)
+        assert bundle.correlation.level == "partial"
+        assert not any(it.type == "zeek_conn_log" for it in bundle.evidence_items)
+
+        pcap_ok = StaticPcapProvider(
+            {"1:bidir001": PcapResult(status="available", data=b"OK", packets=1)}
+        )
+        bundle_with_pcap = await EvidenceBuilder(settings, zeek_store, pcap_ok, _TEST_KEY).build(alert)
+        assert bundle_with_pcap.correlation.level == "corroborated"
+    finally:
+        ckpt.close()

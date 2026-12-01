@@ -37,11 +37,10 @@ def _as_int(value: Any) -> int | None:
 
 
 def _is_s0_heuristic(alert: NormalizedAlert) -> bool:
-    if alert.original_ref.sid_or_uid.startswith("heuristic:conn_s0:"):
-        return True
-    if "conn_s0" in alert.raw_excerpt:
-        return True
-    return "(S0)" in alert.signature
+    return (
+        alert.source == "zeek"
+        and alert.original_ref.sid_or_uid.startswith("heuristic:conn_s0:")
+    )
 
 
 def _collect_missing_info(bundle: EvidenceBundle) -> list[str]:
@@ -82,13 +81,24 @@ def _find_ftp_530(items: list[EvidenceItem]) -> tuple[EvidenceItem | None, int]:
     best_item: EvidenceItem | None = None
     best_count = 0
     for item in items:
-        if item.type != "zeek_ftp_log" or not item.available or not isinstance(item.data, list):
+        if item.type != "zeek_ftp_log" or not item.available:
             continue
-        count = sum(
-            1
-            for rec in item.data
-            if isinstance(rec, dict) and _as_int(rec.get("reply_code")) == 530
+        data_count = (
+            sum(
+                1
+                for rec in item.data
+                if isinstance(rec, dict) and _as_int(rec.get("reply_code")) == 530
+            )
+            if isinstance(item.data, list)
+            else 0
         )
+        stats_count = 0
+        extra = item.provenance.extra if item.provenance else {}
+        counts = extra.get("reply_code_counts") if isinstance(extra, dict) else None
+        if isinstance(counts, dict):
+            c530 = _as_int(counts.get("530")) or _as_int(counts.get(530)) or 0
+            stats_count = min(c530, item.count_total) if item.count_total is not None else c530
+        count = max(data_count, stats_count)
         if count > best_count or (best_item is None and count == 0):
             best_item = item
             best_count = count

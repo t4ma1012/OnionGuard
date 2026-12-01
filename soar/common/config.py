@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, IPvAnyAddress, field_validator
+from pydantic import BaseModel, ConfigDict, Field, IPvAnyAddress, field_validator, model_validator
 
 _ENV_OVERRIDABLE_FIELDS: tuple[str, ...] = (
     "so_host",
@@ -96,6 +96,18 @@ class Settings(BaseModel):
     def _validate_cidr(cls, value: str) -> str:
         ipaddress.ip_network(value, strict=True)
         return value
+
+    @model_validator(mode="after")
+    def _validate_networks(self) -> Settings:
+        lab, mgmt = ipaddress.ip_network(self.lab_cidr), ipaddress.ip_network(self.mgmt_cidr)
+        if lab.overlaps(mgmt):
+            raise ValueError("lab_cidr and mgmt_cidr must not overlap")
+        for h in self.inventory:
+            if h.lab_ip not in lab or h.management_ip not in mgmt:
+                raise ValueError(
+                    f"inventory {h.target_host_id}: lab_ip must be in lab_cidr, management_ip in mgmt_cidr"
+                )
+        return self
 
 
 def load_settings(path: str | Path = "config/settings.yaml") -> Settings:

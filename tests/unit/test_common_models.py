@@ -207,3 +207,14 @@ def test_action_record_rejects_block_src_eq_mgmt_and_sets_rule_ref() -> None:
 
     with pytest.raises(ValidationError):
         ActionRecord.model_validate({**rec.model_dump(), "extra_col": "nope"})
+
+
+def test_action_record_rejects_block_src_eq_lab_ip() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    from soar.common.models import ActionRecord
+
+    with pytest.raises(ValidationError):
+        ActionRecord(action_id="A1", target_host_id="VIC", management_ip="10.10.1.20", lab_ip="10.10.10.20",
+                     block_src_ip="10.10.10.20", evidence_bundle_id="ev-bundle-x")

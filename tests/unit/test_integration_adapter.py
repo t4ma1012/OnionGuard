@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import gzip
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from ipaddress import IPv4Address
 from pathlib import Path
 from typing import Literal
+
+import pytest
 
 from fixtures.build import append_lines, build_so_tree, rotate_eve
 from soar.common.audit import AuditLog, verify_chain
@@ -117,13 +121,24 @@ def _make_settings(
 def _open_adapter(
     settings: Settings,
     transport: Transport,
+    *,
+    clock: Callable[[], datetime] | None = None,
 ) -> tuple[FileEveZeekAdapter, CheckpointStore, DedupStore, ZeekStore, DeadLetterQueue, AuditLog]:
     ckpt = CheckpointStore(settings.checkpoint_db)
     dedup = DedupStore(ckpt.conn)
     zeek_store = ZeekStore(ckpt.conn)
     dlq = DeadLetterQueue(settings.dlq_path)
     audit = AuditLog(settings.audit_path)
-    adapter = FileEveZeekAdapter(settings, transport, ckpt, dedup, zeek_store, dlq, audit)
+    adapter = FileEveZeekAdapter(
+        settings,
+        transport,
+        ckpt,
+        dedup,
+        zeek_store,
+        dlq,
+        audit,
+        clock=clock,
+    )
     return (adapter, ckpt, dedup, zeek_store, dlq, audit)
 
 
@@ -262,11 +277,16 @@ async def test_uc02_zeek_only_and_late_event_in_late_window(tmp_path: Path) -> N
         late_window_seconds=10,
         ftp_530_threshold=10,
     )
-    adapter, ckpt, _, zeek_store, _, _ = _open_adapter(settings, LocalFileTransport())
+    now_holder = {"now": base + timedelta(seconds=65)}
+    adapter, ckpt, _, zeek_store, _, _ = _open_adapter(
+        settings,
+        LocalFileTransport(),
+        clock=lambda: now_holder["now"],
+    )
     try:
         assert await adapter.poll() == []
 
-        # Poll 2: 3 late events arrive for window [0, 60) (total 11 >= 10), then watermark moves to 75 (> 70)
+        # Poll 2: 3 late events arrive for window [0, 60) (total 11 >= 10), then clock moves past 70
         lines2 = [
             json.dumps(
                 {
@@ -282,21 +302,8 @@ async def test_uc02_zeek_only_and_late_event_in_late_window(tmp_path: Path) -> N
             )
             for i in range(3)
         ]
-        lines2.append(
-            json.dumps(
-                {
-                    "ts": t0 + 75.0,
-                    "uid": "Uwm2",
-                    "id.orig_h": "10.10.10.11",
-                    "id.orig_p": 46001,
-                    "id.resp_h": "10.10.10.20",
-                    "id.resp_p": 21,
-                    "command": "USER",
-                    "reply_code": 230,
-                }
-            )
-        )
         append_lines(ftp_log, lines2)
+        now_holder["now"] = base + timedelta(seconds=71)
 
         alerts = await adapter.poll()
         assert len(alerts) == 1
@@ -523,6 +530,512 @@ async def test_zeek_non_json_tsv_goes_to_dlq(tmp_path: Path) -> None:
         dlq_lines = Path(settings.dlq_path).read_text(encoding="utf-8").splitlines()
         assert len(dlq_lines) == 1
         assert "not valid JSON" in json.loads(dlq_lines[0])["error"]
+    finally:
+        await adapter.close()
+        ckpt.close()
+
+
+async def test_no_inode_small_file_append_and_same_prefix_tail_check(tmp_path: Path) -> None:
+    nsm = tmp_path / "nsm"
+    work = tmp_path / "work"
+    (nsm / "suricata").mkdir(parents=True)
+    zeek_dir = nsm / "zeek" / "logs" / "current"
+    zeek_dir.mkdir(parents=True)
+    conn_log = zeek_dir / "conn.log"
+
+    base = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+
+    def _conn_line(
+        uid: str,
+        offset_sec: float,
+        *,
+        resp_p: int = 21,
+        conn_state: str = "SF",
+    ) -> str:
+        return json.dumps(
+            {
+                "ts": base.timestamp() + offset_sec,
+                "uid": uid,
+                "id.orig_h": "10.10.10.10",
+                "id.orig_p": 41000,
+                "id.resp_h": "10.10.10.20",
+                "id.resp_p": resp_p,
+                "proto": "tcp",
+                "conn_state": conn_state,
+            }
+        )
+
+    # Start with < 512 bytes, then append while still < 512 and then cross 512 bytes
+    conn_log.write_text(_conn_line("Csmall1", 1.0) + "\n", encoding="utf-8")
+    assert conn_log.stat().st_size < 512
+
+    settings = _make_settings(nsm, work, zeek_logs=["conn.log"])
+    transport = _NoInodeTransport(LocalFileTransport())
+    adapter, ckpt, _, zeek_store, _, _ = _open_adapter(settings, transport)
+    try:
+        await adapter.poll()
+        ckpt1 = ckpt.get("zeek:conn.log")
+        assert ckpt1 is not None and ckpt1.file_id.startswith("fp:")
+        assert ckpt1.tail_hash is not None
+
+        append_lines(conn_log, [_conn_line("Csmall2", 2.0)])
+        assert conn_log.stat().st_size < 512
+        await adapter.poll()
+
+        append_lines(conn_log, [_conn_line(f"Csmall{i}", float(i)) for i in range(3, 8)])
+        assert conn_log.stat().st_size > 512
+        await adapter.poll()
+
+        _, total = zeek_store.query("conn", limit=50)
+        assert total == 7
+        audit_text = Path(settings.audit_path).read_text(encoding="utf-8")
+        assert "zeek_rotation_possible_gap" not in audit_text
+    finally:
+        await adapter.close()
+        ckpt.close()
+
+    # Part 2: New rotated file shares identical 520B header and is >= old offset -> tail_hash catches it
+    nsm2 = tmp_path / "nsm2"
+    work2 = tmp_path / "work2"
+    (nsm2 / "suricata").mkdir(parents=True)
+    zeek_dir2 = nsm2 / "zeek" / "logs" / "current"
+    zeek_dir2.mkdir(parents=True)
+    conn2 = zeek_dir2 / "conn.log"
+    header = "# " + ("Z" * 520)
+    conn2.write_text(header + "\n" + _conn_line("Cold1", 1.0) + "\n", encoding="utf-8")
+
+    settings2 = _make_settings(nsm2, work2, zeek_logs=["conn.log"])
+    adapter2, ckpt2, _, zeek_store2, _, _ = _open_adapter(
+        settings2, _NoInodeTransport(LocalFileTransport())
+    )
+    try:
+        await adapter2.poll()
+        _, t1 = zeek_store2.query("conn", limit=50)
+        assert t1 == 1
+
+        # Replace with same 520B header + 2 new records differing in tail bytes (larger than previous offset)
+        conn2.write_text(
+            header
+            + "\n"
+            + _conn_line("Cnew1", 10.0, resp_p=8080, conn_state="S0")
+            + "\n"
+            + _conn_line("Cnew2", 11.0, resp_p=8080, conn_state="S0")
+            + "\n",
+            encoding="utf-8",
+        )
+        await adapter2.poll()
+        rows2, t2 = zeek_store2.query("conn", limit=50)
+        assert t2 == 3
+        uids = {r["uid"] for r in rows2}
+        assert {"Cold1", "Cnew1", "Cnew2"} == uids
+        assert "zeek_rotation_possible_gap" in Path(settings2.audit_path).read_text(encoding="utf-8")
+    finally:
+        await adapter2.close()
+        ckpt2.close()
+
+
+async def test_eve_rotation_truncated_tail_and_restat_late_append(tmp_path: Path) -> None:
+    nsm = tmp_path / "nsm"
+    work = tmp_path / "work"
+    suri = nsm / "suricata"
+    suri.mkdir(parents=True)
+    (nsm / "zeek" / "logs" / "current").mkdir(parents=True)
+
+    base = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+    eve1 = suri / "eve-2026-12-01-10:00.json"
+    line1 = _eve_alert_line(base, 9000001, "FIXTURE complete 1", 501)
+    eve1.write_text(line1 + "\n" + '{"timestamp":"2026-12-01T10:00:01Z",', encoding="utf-8")
+
+    settings = _make_settings(nsm, work, zeek_logs=[])
+    adapter, ckpt, _, _, _, _ = _open_adapter(settings, LocalFileTransport())
+    try:
+        alerts1 = await adapter.poll()
+        assert [a.signature for a in alerts1] == ["FIXTURE complete 1"]
+
+        # Create newer file eve2 while eve1 still has truncated trailing line
+        eve2 = rotate_eve(nsm, "eve-2026-12-01-11:00.json", gzip_old=False)
+        append_lines(eve2, [_eve_alert_line(base + timedelta(hours=1), 9000002, "FIXTURE eve2 alert", 502)])
+
+        alerts2 = await adapter.poll()
+        assert [a.signature for a in alerts2] == ["FIXTURE eve2 alert"]
+        dlq_text = Path(settings.dlq_path).read_text(encoding="utf-8")
+        assert "truncated_tail_after_rotation" in dlq_text
+        saved_ckpt = ckpt.get("suricata:eve")
+        assert saved_ckpt is not None and saved_ckpt.path == str(eve2)
+    finally:
+        await adapter.close()
+        ckpt.close()
+
+    # Case (b): re-stat before leaving old file picks up bytes appended right after initial stat
+    nsm2 = tmp_path / "nsm2"
+    work2 = tmp_path / "work2"
+    suri2 = nsm2 / "suricata"
+    suri2.mkdir(parents=True)
+    (nsm2 / "zeek" / "logs" / "current").mkdir(parents=True)
+    e1 = suri2 / "eve-2026-12-01-10:00.json"
+    e1.write_text(_eve_alert_line(base, 9000011, "FIXTURE before restat", 601) + "\n", encoding="utf-8")
+    e2 = suri2 / "eve-2026-12-01-11:00.json"
+    e2.write_text(_eve_alert_line(base + timedelta(hours=1), 9000012, "FIXTURE new file", 602) + "\n", encoding="utf-8")
+
+    class _LateAppendOnRestatTransport:
+        def __init__(self, inner: Transport, target: Path, extra_line: str) -> None:
+            self._inner = inner
+            self._target = target
+            self._extra = extra_line
+            self._stat_calls = 0
+
+        async def list_files(self, directory: str, glob: str) -> list[FileInfo]:
+            return await self._inner.list_files(directory, glob)
+
+        async def stat(self, path: str) -> FileInfo | None:
+            if path == str(self._target):
+                self._stat_calls += 1
+                if self._stat_calls == 2:
+                    append_lines(self._target, [self._extra])
+            return await self._inner.stat(path)
+
+        async def read(self, path: str, offset: int, max_bytes: int) -> bytes:
+            return await self._inner.read(path, offset, max_bytes)
+
+        async def read_all(self, path: str) -> bytes:
+            return await self._inner.read_all(path)
+
+        async def close(self) -> None:
+            await self._inner.close()
+
+    settings2 = _make_settings(nsm2, work2, zeek_logs=[])
+    ckpt2 = CheckpointStore(settings2.checkpoint_db)
+    # Seed checkpoint on e1 at offset 0 to exercise the ckpt-present rotation path
+    e1_info = await LocalFileTransport().stat(str(e1))
+    assert e1_info is not None
+    ckpt2.set("suricata:eve", str(e1), f"ino:{e1_info.inode}", 0, None)
+    ckpt2.close()
+
+    late_line = _eve_alert_line(base + timedelta(seconds=5), 9000013, "FIXTURE late restat line", 603)
+    adapter2, ckpt2_reopen, _, _, _, _ = _open_adapter(
+        settings2,
+        _LateAppendOnRestatTransport(LocalFileTransport(), e1, late_line),
+    )
+    try:
+        alerts = await adapter2.poll()
+        assert [a.signature for a in alerts] == [
+            "FIXTURE before restat",
+            "FIXTURE late restat line",
+            "FIXTURE new file",
+        ]
+    finally:
+        await adapter2.close()
+        ckpt2_reopen.close()
+
+
+async def test_eve_gzip_error_preserves_checkpoint_and_no_backward_ckpt(tmp_path: Path) -> None:
+    nsm = tmp_path / "nsm"
+    work = tmp_path / "work"
+    suri = nsm / "suricata"
+    suri.mkdir(parents=True)
+    (nsm / "zeek" / "logs" / "current").mkdir(parents=True)
+
+    base = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+    eve0 = suri / "eve-2026-12-01-09:00.json"
+    eve0_line = _eve_alert_line(base - timedelta(hours=1), 9000000, "FIXTURE old eve0", 700)
+    eve0.write_text(eve0_line + "\n", encoding="utf-8")
+    eve1 = suri / "eve-2026-12-01-10:00.json"
+    line1 = _eve_alert_line(base, 9000001, "FIXTURE eve1 line1", 701)
+    eve1.write_text(line1 + "\n", encoding="utf-8")
+
+    settings = _make_settings(nsm, work, zeek_logs=[])
+    adapter, ckpt, _, _, _, _ = _open_adapter(settings, LocalFileTransport())
+    try:
+        alerts1 = await adapter.poll()
+        assert [a.signature for a in alerts1] == ["FIXTURE old eve0", "FIXTURE eve1 line1"]
+        ckpt_before = ckpt.get("suricata:eve")
+        assert ckpt_before is not None
+        assert ckpt_before.path == str(eve1)
+        assert ckpt_before.offset == len((line1 + "\n").encode("utf-8"))
+
+        # Rotate eve1 -> corrupt eve1.gz, create eve2
+        line2 = _eve_alert_line(base + timedelta(seconds=5), 9000002, "FIXTURE eve1 line2", 702)
+        eve1_gz = Path(f"{eve1}.gz")
+        eve1_gz.write_bytes(b"corrupted-gzip-bytes")
+        eve1.unlink()
+        eve2 = suri / "eve-2026-12-01-11:00.json"
+        eve2_line = _eve_alert_line(base + timedelta(hours=1), 9000003, "FIXTURE eve2 line3", 703)
+        eve2.write_text(eve2_line + "\n", encoding="utf-8")
+
+        alerts_err = await adapter.poll()
+        assert alerts_err == []
+        ckpt_after_err = ckpt.get("suricata:eve")
+        assert ckpt_after_err == ckpt_before
+        assert "eve_gzip_error" in Path(settings.audit_path).read_text(encoding="utf-8")
+
+        # Repair eve1.gz -> should recover line2 and advance to eve2
+        eve1_gz.write_bytes(gzip.compress((line1 + "\n" + line2 + "\n").encode("utf-8")))
+        alerts_rec = await adapter.poll()
+        assert [a.signature for a in alerts_rec] == ["FIXTURE eve1 line2", "FIXTURE eve2 line3"]
+        ckpt_eve2 = ckpt.get("suricata:eve")
+        assert ckpt_eve2 is not None and ckpt_eve2.path == str(eve2)
+
+        # Delete eve2 while eve0 still exists -> checkpoint must NEVER move backwards to eve0
+        eve2.unlink()
+        assert await adapter.poll() == []
+        ckpt_no_back = ckpt.get("suricata:eve")
+        assert ckpt_no_back is not None and ckpt_no_back.path == str(eve2)
+    finally:
+        await adapter.close()
+        ckpt.close()
+
+
+async def test_zeek_shared_uid_dedup_and_atomic_rollback_on_crash(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    nsm = tmp_path / "nsm"
+    work = tmp_path / "work"
+    suri = nsm / "suricata"
+    zeek_dir = nsm / "zeek" / "logs" / "current"
+    suri.mkdir(parents=True)
+    zeek_dir.mkdir(parents=True)
+
+    base = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+    ts_val = base.timestamp()
+    shared_uid = "Ushared001"
+    shared_comm = "1:shared001"
+
+    (zeek_dir / "conn.log").write_text(
+        json.dumps(
+            {
+                "ts": ts_val,
+                "uid": shared_uid,
+                "id.orig_h": "10.10.10.10",
+                "id.orig_p": 45000,
+                "id.resp_h": "10.10.10.20",
+                "id.resp_p": 21,
+                "proto": "tcp",
+                "conn_state": "SF",
+                "community_id": shared_comm,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (zeek_dir / "ftp.log").write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "ts": ts_val,
+                        "uid": shared_uid,
+                        "id.orig_h": "10.10.10.10",
+                        "id.orig_p": 45000,
+                        "id.resp_h": "10.10.10.20",
+                        "id.resp_p": 21,
+                        "user": "admin",
+                        "command": "USER",
+                        "reply_code": 331,
+                        "community_id": shared_comm,
+                    }
+                ),
+                json.dumps(
+                    {
+                        "ts": ts_val,
+                        "uid": shared_uid,
+                        "id.orig_h": "10.10.10.10",
+                        "id.orig_p": 45000,
+                        "id.resp_h": "10.10.10.20",
+                        "id.resp_p": 21,
+                        "user": "admin",
+                        "command": "PASS",
+                        "reply_code": 530,
+                        "community_id": shared_comm,
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (zeek_dir / "http.log").write_text(
+        json.dumps(
+            {
+                "ts": ts_val,
+                "uid": shared_uid,
+                "id.orig_h": "10.10.10.10",
+                "id.orig_p": 45000,
+                "id.resp_h": "10.10.10.20",
+                "id.resp_p": 80,
+                "method": "GET",
+                "uri": "/",
+                "community_id": shared_comm,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    settings = _make_settings(nsm, work, zeek_logs=["conn.log", "ftp.log", "http.log"])
+    adapter, ckpt, _, zeek_store, _, _ = _open_adapter(settings, LocalFileTransport())
+    try:
+        await adapter.poll()
+        _, conn_cnt = zeek_store.query("conn")
+        _, ftp_cnt = zeek_store.query("ftp")
+        _, http_cnt = zeek_store.query("http")
+        assert conn_cnt == 1
+        assert ftp_cnt == 2
+        assert http_cnt == 1
+    finally:
+        await adapter.close()
+        ckpt.close()
+
+    # Part B: Simulate crash right before saving checkpoint -> new adapter still returns alert/records
+    nsm2 = tmp_path / "nsm2"
+    work2 = tmp_path / "work2"
+    suri2 = nsm2 / "suricata"
+    zeek_dir2 = nsm2 / "zeek" / "logs" / "current"
+    suri2.mkdir(parents=True)
+    zeek_dir2.mkdir(parents=True)
+    (suri2 / "eve-2026-12-01-10:00.json").write_text(
+        _eve_alert_line(base, 9000050, "FIXTURE crash recovery", 801) + "\n",
+        encoding="utf-8",
+    )
+    (zeek_dir2 / "ftp.log").write_text(
+        "\n".join(
+            json.dumps(
+                {
+                    "ts": ts_val + i,
+                    "uid": f"Ucrash{i}",
+                    "id.orig_h": "10.10.10.10",
+                    "id.orig_p": 45000 + i,
+                    "id.resp_h": "10.10.10.20",
+                    "id.resp_p": 21,
+                    "command": "PASS",
+                    "reply_code": 530,
+                }
+            )
+            for i in range(12)
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    settings2 = _make_settings(nsm2, work2, zeek_logs=["ftp.log"], ftp_530_threshold=10)
+    adapter_crash, ckpt_crash, _, _, _, _ = _open_adapter(
+        settings2,
+        LocalFileTransport(),
+        clock=lambda: base + timedelta(seconds=300),
+    )
+    try:
+        def _boom(*_args: object, **_kwargs: object) -> object:
+            raise RuntimeError("simulated crash before checkpoint")
+
+        monkeypatch.setattr(ckpt_crash, "set", _boom)
+        with pytest.raises(RuntimeError, match="simulated crash"):
+            await adapter_crash.poll()
+    finally:
+        await adapter_crash.close()
+        ckpt_crash.close()
+
+    adapter_ok, ckpt_ok, _, zeek_store_ok, _, _ = _open_adapter(
+        settings2,
+        LocalFileTransport(),
+        clock=lambda: base + timedelta(seconds=300),
+    )
+    try:
+        recovered_alerts = await adapter_ok.poll()
+        assert len(recovered_alerts) == 2
+        assert {a.source for a in recovered_alerts} == {"suricata", "zeek"}
+        _, total_ftp = zeek_store_ok.query("ftp", limit=50)
+        assert total_ftp == 12
+    finally:
+        await adapter_ok.close()
+        ckpt_ok.close()
+
+
+async def test_heuristics_per_log_watermark_burst_then_silence_and_invalid_ip_dlq(
+    tmp_path: Path,
+) -> None:
+    nsm = tmp_path / "nsm"
+    work = tmp_path / "work"
+    (nsm / "suricata").mkdir(parents=True)
+    zeek_dir = nsm / "zeek" / "logs" / "current"
+    zeek_dir.mkdir(parents=True)
+
+    base = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+    t0 = base.timestamp()
+
+    # Burst UC02 in [t0, t0+30), plus an invalid-IP record, plus far-future conn/http events
+    ftp_lines = [
+        json.dumps(
+            {
+                "ts": t0 + i * 2.0,
+                "uid": f"Uburst{i}",
+                "id.orig_h": "10.10.10.10",
+                "id.orig_p": 45000 + i,
+                "id.resp_h": "10.10.10.20",
+                "id.resp_p": 21,
+                "command": "PASS",
+                "reply_code": 530,
+            }
+        )
+        for i in range(12)
+    ]
+    ftp_lines.append(
+        json.dumps(
+            {
+                "ts": t0 + 25.0,
+                "uid": "Ubadip",
+                "id.orig_h": "not-an-ip",
+                "id.orig_p": 45999,
+                "id.resp_h": "10.10.10.20",
+                "id.resp_p": 21,
+                "command": "PASS",
+                "reply_code": 530,
+            }
+        )
+    )
+    (zeek_dir / "ftp.log").write_text("\n".join(ftp_lines) + "\n", encoding="utf-8")
+    (zeek_dir / "conn.log").write_text(
+        json.dumps(
+            {
+                "ts": t0 + 500.0,
+                "uid": "Cfuture",
+                "id.orig_h": "10.10.10.10",
+                "id.orig_p": 50000,
+                "id.resp_h": "10.10.10.20",
+                "id.resp_p": 80,
+                "conn_state": "SF",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    settings = _make_settings(
+        nsm,
+        work,
+        zeek_logs=["conn.log", "ftp.log"],
+        late_window_seconds=10,
+        ftp_530_threshold=10,
+    )
+    now_holder = {"now": base + timedelta(seconds=65)}
+    adapter, ckpt, _, _, _, _ = _open_adapter(
+        settings,
+        LocalFileTransport(),
+        clock=lambda: now_holder["now"],
+    )
+    try:
+        # conn.log at +500s must NOT close ftp.log window [0, 60) while clock is at +65s (<= 70s)
+        assert await adapter.poll() == []
+
+        # Invalid IP routed to DLQ at add_record without raising on repeated polls
+        dlq_text = Path(settings.dlq_path).read_text(encoding="utf-8")
+        assert "invalid IP" in dlq_text
+
+        # Traffic stops completely; advance wall clock past window_end (60) + late_window (10) -> emits 1 alert
+        now_holder["now"] = base + timedelta(seconds=71)
+        alerts = await adapter.poll()
+        assert len(alerts) == 1
+        assert alerts[0].original_ref.sid_or_uid == "heuristic:ftp_530:Uburst0"
+        assert await adapter.poll() == []
     finally:
         await adapter.close()
         ckpt.close()
