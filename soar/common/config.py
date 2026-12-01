@@ -24,6 +24,7 @@ _ENV_OVERRIDABLE_FIELDS: tuple[str, ...] = (
     "dlq_path",
     "late_window_seconds",
     "zeek_delay_seconds",
+    "zeek_rotation_wait_seconds",
     "ftp_conn_threshold",
     "evidence_before_seconds",
     "evidence_after_seconds",
@@ -73,6 +74,7 @@ class Settings(BaseModel):
     # Zeek writes in batches; logs may appear minutes after the traffic (verified on lab).
     late_window_seconds: int = Field(default=600, ge=0)
     zeek_delay_seconds: int = Field(default=300, ge=0)
+    zeek_rotation_wait_seconds: int = Field(default=900, ge=0)
     # Suricata sids that fire on the server RESPONSE (src_ip = victim). 2002383 verified on lab.
     response_signature_ids: list[int] = Field(default_factory=lambda: [2002383])
     # Never a block target (victims, SO, VM5, host). Inventory IPs are added automatically.

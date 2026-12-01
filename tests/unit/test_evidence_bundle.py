@@ -18,6 +18,7 @@ from soar.integration.adapter_b_es import ElasticQueryAdapter
 from soar.integration.adapter_c_connect import ConnectApiAdapter
 from soar.integration.checkpoint import CheckpointStore
 from soar.integration.dedup import DedupStore
+from soar.integration.direction import resolve_static
 from soar.integration.dlq import DeadLetterQueue
 from soar.integration.evidence import EvidenceBuilder, verify_bundle
 from soar.integration.pcap import NoPcapProvider, PcapResult, StaticPcapProvider, flow_key
@@ -540,10 +541,124 @@ async def test_community_id_bidirectional_match_and_s0_heuristic_strict_prefix(t
         assert bundle.correlation.level == "corroborated"
         assert not any(it.type == "zeek_conn_log" for it in bundle.evidence_items)
 
-        pcap_ok = StaticPcapProvider(
-            {"1:bidir001": PcapResult(status="available", data=b"OK", packets=1)}
+        # Alert without any matching Zeek records: NoPcap -> partial, StaticPcap -> corroborated
+        alert_no_zeek = NormalizedAlert(
+            source="suricata",
+            original_ref=OriginalRef(sid_or_uid="9000100", index_or_file="eve-test.json"),
+            event_time=base,
+            src_ip="10.10.10.10",
+            dst_ip="10.10.10.20",
+            src_port=51002,
+            dst_port=22,
+            protocol="tcp",
+            signature="No Zeek record alert",
+            community_id="1:pcaponly001",
         )
-        bundle_with_pcap = await EvidenceBuilder(settings, zeek_store, pcap_ok, _TEST_KEY).build(alert)
+        bundle_no_pcap = await EvidenceBuilder(
+            settings, zeek_store, NoPcapProvider(), _TEST_KEY
+        ).build(alert_no_zeek)
+        assert bundle_no_pcap.correlation.level == "partial"
+
+        pcap_ok = StaticPcapProvider(
+            {"1:pcaponly001": PcapResult(status="available", data=b"OK", packets=1)}
+        )
+        bundle_with_pcap = await EvidenceBuilder(
+            settings, zeek_store, pcap_ok, _TEST_KEY
+        ).build(alert_no_zeek)
         assert bundle_with_pcap.correlation.level == "corroborated"
+    finally:
+        ckpt.close()
+
+
+async def test_flow_key_uses_resolved_attacker_victim_direction(tmp_path: Path) -> None:
+    nsm = tmp_path / "nsm"
+    work = tmp_path / "work"
+    nsm.mkdir(parents=True)
+    settings = _make_settings(nsm, work)
+    ckpt = CheckpointStore(settings.checkpoint_db)
+    zeek_store = ZeekStore(ckpt.conn)
+    base = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+
+    try:
+        raw_alert = NormalizedAlert(
+            source="suricata",
+            original_ref=OriginalRef(sid_or_uid="2002383", index_or_file="eve-test.json"),
+            event_time=base,
+            src_ip="10.10.10.20",
+            dst_ip="10.10.10.10",
+            src_port=21,
+            dst_port=51001,
+            protocol="tcp",
+            signature="ET SCAN Potential FTP Brute-Force attempt response",
+            community_id=None,
+        )
+        alert = resolve_static(raw_alert, settings)
+        fk = flow_key(alert, 300)
+        assert fk["src_ip"] == "10.10.10.10"
+        assert fk["dst_ip"] == "10.10.10.20"
+        assert fk["src_port"] == 51001
+        assert fk["dst_port"] == 21
+        assert fk["attacker_ip"] == "10.10.10.10"
+        assert fk["victim_ip"] == "10.10.10.20"
+        assert fk["victim_port"] == 21
+
+        pcap_by_tuple = StaticPcapProvider(
+            {
+                ("10.10.10.10", "10.10.10.20", 51001, 21, "tcp"): PcapResult(
+                    status="available",
+                    data=b"USER test\r\n",
+                    packets=2,
+                )
+            }
+        )
+        bundle = await EvidenceBuilder(settings, zeek_store, pcap_by_tuple, _TEST_KEY).build(alert)
+        pcap_item = next(it for it in bundle.evidence_items if it.type == "pcap_excerpt")
+        assert pcap_item.available is True
+        assert base64.b64decode(pcap_item.data_b64 or "") == b"USER test\r\n"
+    finally:
+        ckpt.close()
+
+
+async def test_response_rule_direction_conflict_sets_conflicting_correlation(tmp_path: Path) -> None:
+    nsm = tmp_path / "nsm"
+    work = tmp_path / "work"
+    nsm.mkdir(parents=True)
+    settings = _make_settings(nsm, work)
+    ckpt = CheckpointStore(settings.checkpoint_db)
+    zeek_store = ZeekStore(ckpt.conn)
+    base = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+
+    try:
+        zeek_store.add(
+            {
+                "log": "conn",
+                "uid": "Crespconf1",
+                "ts": base.timestamp(),
+                "id.orig_h": "10.10.10.20",
+                "id.orig_p": 21,
+                "id.resp_h": "10.10.10.10",
+                "id.resp_p": 51001,
+                "community_id": "1:respconf",
+                "conn_state": "SF",
+            }
+        )
+        raw_alert = NormalizedAlert(
+            source="suricata",
+            original_ref=OriginalRef(sid_or_uid="2002383", index_or_file="eve-test.json"),
+            event_time=base,
+            src_ip="10.10.10.20",
+            dst_ip="10.10.10.10",
+            src_port=21,
+            dst_port=51001,
+            protocol="tcp",
+            signature="ET SCAN Potential FTP Brute-Force attempt response",
+            community_id="1:respconf",
+        )
+        alert = resolve_static(raw_alert, settings)
+        assert alert.direction_basis == "signature_response_rule"
+
+        bundle = await EvidenceBuilder(settings, zeek_store, NoPcapProvider(), _TEST_KEY).build(alert)
+        assert bundle.alert.direction_basis == "unresolved"
+        assert bundle.correlation.level == "conflicting"
     finally:
         ckpt.close()

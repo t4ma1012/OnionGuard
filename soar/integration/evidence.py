@@ -220,18 +220,29 @@ class EvidenceBuilder:
         sport = alert.src_port
         dport = alert.dst_port
         alert_ips = {src, dst}
+        attacker = str(alert.attacker_ip) if alert.attacker_ip is not None else None
+        victim = str(alert.victim_ip) if alert.victim_ip is not None else None
+        vport = alert.victim_port
 
         def _tuple_differs(orig_h: Any, resp_h: Any, resp_p: Any) -> bool:
+            resp_p_int = int(resp_p) if resp_p is not None and not isinstance(resp_p, bool) else None
+            if attacker is not None and victim is not None:
+                if orig_h is not None and str(orig_h) != attacker:
+                    return True
+                if resp_h is not None and str(resp_h) != victim:
+                    return True
+                if vport is not None and resp_p_int is not None and resp_p_int != vport:
+                    return True
             if orig_h is not None and resp_h is not None:
                 o_str = str(orig_h)
                 r_str = str(resp_h)
                 if {o_str, r_str} != alert_ips:
                     return True
                 if o_str == src and r_str == dst:
-                    if dport is not None and resp_p is not None and int(resp_p) != dport:
+                    if dport is not None and resp_p_int is not None and resp_p_int != dport:
                         return True
                     return False
-                if sport is not None and resp_p is not None and int(resp_p) != sport:
+                if sport is not None and resp_p_int is not None and resp_p_int != sport:
                     return True
                 return False
             if orig_h is not None and str(orig_h) not in alert_ips:
@@ -239,6 +250,15 @@ class EvidenceBuilder:
             if resp_h is not None and str(resp_h) not in alert_ips:
                 return True
             return False
+
+        store_conns = self._zeek_store.query_by_community_id(alert.community_id, log="conn", limit=10)
+        in_mem_conns = [
+            rec
+            for rec in in_memory_zeek_rows
+            if rec.get("community_id") == alert.community_id and rec.get("log", "conn") == "conn"
+        ]
+        if alert.direction_basis == "unresolved" and (store_conns or in_mem_conns):
+            return True
 
         for rec in self._zeek_store.query_by_community_id(alert.community_id, log=None, limit=100):
             if _tuple_differs(rec.get("id.orig_h"), rec.get("id.resp_h"), rec.get("id.resp_p")):

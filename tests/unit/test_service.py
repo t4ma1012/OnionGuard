@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fixtures.build import build_so_tree
 from soar.common.audit import AuditLog, verify_chain
 from soar.common.config import Settings
-from soar.common.models import EvidenceBundle, NormalizedAlert
+from soar.common.models import EvidenceBundle, NormalizedAlert, OriginalRef
 from soar.integration.adapter_a_file import FileEveZeekAdapter
 from soar.integration.base import IAlertSource
 from soar.integration.checkpoint import CheckpointStore
@@ -175,4 +175,96 @@ async def test_service_run_forever_catches_errors_audits_and_keeps_checkpoint(tm
     finally:
         service.close()
         await real_adapter.close()
+        ckpt.close()
+
+
+class _StaticAlertsSource(IAlertSource):
+    """Returns a fixed list of alerts on the first poll and empty afterwards."""
+
+    def __init__(self, alerts: list[NormalizedAlert]) -> None:
+        self._alerts = alerts
+        self._polled = False
+
+    async def poll(self) -> list[NormalizedAlert]:
+        if self._polled:
+            return []
+        self._polled = True
+        return list(self._alerts)
+
+    async def close(self) -> None:
+        return None
+
+
+async def test_service_reloads_unforwarded_bundles_and_skips_zeek_delay(tmp_path: Path) -> None:
+    nsm = tmp_path / "nsm"
+    work = tmp_path / "work"
+    nsm.mkdir(parents=True)
+    base = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+
+    settings = _make_settings(nsm, work).model_copy(update={"zeek_delay_seconds": 300})
+    ckpt = CheckpointStore(settings.checkpoint_db)
+    zeek_store = ZeekStore(ckpt.conn)
+    audit = AuditLog(settings.audit_path)
+    builder = EvidenceBuilder(settings, zeek_store, NoPcapProvider(), _TEST_KEY)
+
+    zeek_alert = NormalizedAlert(
+        internal_id="evt-zeek-nodelay",
+        source="zeek",
+        original_ref=OriginalRef(sid_or_uid="heuristic:ftp_530:Cz1", index_or_file="ftp.log"),
+        event_time=base,
+        src_ip="10.10.10.10",
+        dst_ip="10.10.10.20",
+        dst_port=21,
+        protocol="tcp",
+        signature="SOAR zeek-heuristic: repeated FTP 530 login failures",
+    )
+    suri_alert = NormalizedAlert(
+        internal_id="evt-suri-delayed",
+        source="suricata",
+        original_ref=OriginalRef(sid_or_uid="9000003", index_or_file="eve.json"),
+        event_time=base,
+        src_ip="10.10.10.10",
+        dst_ip="10.10.10.20",
+        src_port=51001,
+        dst_port=21,
+        protocol="tcp",
+        signature="FIXTURE suricata alert",
+    )
+
+    fake_now = base + timedelta(seconds=10)
+    q1: asyncio.Queue[EvidenceBundle] = asyncio.Queue()
+    src = _StaticAlertsSource([zeek_alert, suri_alert])
+    svc1 = IntegrationService(src, builder, audit, q1, db=ckpt.conn, clock=lambda: fake_now)
+    try:
+        built = await svc1.run_once()
+        # Zeek alert is NOT deferred by zeek_delay_seconds, whereas Suricata alert stays pending.
+        assert len(built) == 1
+        assert built[0].alert.internal_id == "evt-zeek-nodelay"
+        assert svc1.pending_count() == 1
+        assert q1.qsize() == 1
+    finally:
+        svc1.close()
+
+    # Simulate restart BEFORE consumer processes q1 or calls mark_forwarded()
+    q2: asyncio.Queue[EvidenceBundle] = asyncio.Queue()
+    svc2 = IntegrationService(
+        _StaticAlertsSource([]), builder, audit, q2, db=ckpt.conn, clock=lambda: fake_now
+    )
+    try:
+        assert q2.qsize() == 1
+        requeued = q2.get_nowait()
+        assert requeued.bundle_id == built[0].bundle_id
+        assert svc2.mark_forwarded(requeued.bundle_id) is True
+    finally:
+        svc2.close()
+
+    # Once forwarded=1, subsequent restart must not re-enqueue the bundle
+    q3: asyncio.Queue[EvidenceBundle] = asyncio.Queue()
+    svc3 = IntegrationService(
+        _StaticAlertsSource([]), builder, audit, q3, db=ckpt.conn, clock=lambda: fake_now
+    )
+    try:
+        assert q3.empty()
+    finally:
+        svc3.close()
         ckpt.close()

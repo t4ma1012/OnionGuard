@@ -338,3 +338,106 @@ def test_fallback_s0_heuristic_requires_zeek_source_and_sid_prefix(tmp_path: Pat
     triage = rule_based_triage(bundle, settings)
     assert triage.attack_hypothesis.label == "unknown"
     assert triage.recommended_response.action == "none"
+
+
+def test_fallback_uses_resolved_direction_in_evidence_dos_unknown_and_missing_info(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    base_time = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+
+    # 1. Response rule (unknown branch): src_ip=victim 10.10.10.20, attacker_ip=10.10.10.10
+    unk_alert = NormalizedAlert(
+        internal_id="evt-dir-unk",
+        source="suricata",
+        original_ref=OriginalRef(sid_or_uid="2002383", index_or_file="eve.json"),
+        event_time=base_time,
+        src_ip="10.10.10.20",
+        dst_ip="10.10.10.10",
+        src_port=21,
+        dst_port=51001,
+        protocol="tcp",
+        signature="ET SCAN Potential FTP Brute-Force attempt response",
+        attacker_ip="10.10.10.10",
+        victim_ip="10.10.10.20",
+        victim_port=21,
+        direction_basis="signature_response_rule",
+    )
+    unk_bundle = EvidenceBundle(
+        bundle_id="ev-dir-unk",
+        alert=unk_alert,
+        evidence_items=[
+            EvidenceItem(
+                item_id="ev-dir-unk#item0",
+                type="suricata_alert",
+                data={"signature": unk_alert.signature},
+                available=True,
+                provenance=Provenance(source="suricata", path="eve.json", adapter="A"),
+            ),
+            EvidenceItem(
+                item_id="ev-dir-unk#item1",
+                type="pcap_excerpt",
+                available=False,
+                reason="no_pcap",
+                provenance=Provenance(source="suricata_pcap", adapter="A"),
+            ),
+        ],
+        correlation=Correlation(level="partial", key="10.10.10.10+10.10.10.20+21"),
+    )
+    unk_triage = rule_based_triage(unk_bundle, settings)
+    assert "từ 10.10.10.10 tới 10.10.10.20:21" in unk_triage.summary
+    ev_map = {e.field: e.value for e in unk_triage.evidence}
+    assert ev_map["attacker_ip"] == "10.10.10.10"
+    assert ev_map["victim_ip"] == "10.10.10.20"
+    assert ev_map["victim_port"] == 21
+    assert ev_map["direction_basis"] == "signature_response_rule"
+    assert validate_triage(unk_triage.model_dump_json(), unk_bundle, settings).ok is True
+
+    # 2. DoS branch with reversed port_direction & direction warning in missing_information
+    dos_alert = NormalizedAlert(
+        internal_id="evt-dir-dos",
+        source="suricata",
+        original_ref=OriginalRef(sid_or_uid="9000888", index_or_file="eve.json"),
+        event_time=base_time,
+        src_ip="10.10.10.20",
+        dst_ip="10.10.10.10",
+        src_port=80,
+        dst_port=52000,
+        protocol="tcp",
+        signature="Server flood response",
+        attacker_ip="10.10.10.10",
+        victim_ip="10.10.10.20",
+        victim_port=80,
+        direction_basis="port_direction",
+    )
+    dos_bundle = EvidenceBundle(
+        bundle_id="ev-dir-dos",
+        alert=dos_alert,
+        evidence_items=[
+            EvidenceItem(
+                item_id="ev-dir-dos#item0",
+                type="zeek_conn_summary",
+                data={"sessions": 120, "conn_states": {"S0": 120}},
+                count_total=120,
+                available=True,
+                provenance=Provenance(source="zeek", path="conn.log", adapter="A"),
+            ),
+            EvidenceItem(
+                item_id="ev-dir-dos#item1",
+                type="pcap_excerpt",
+                available=False,
+                reason="no_pcap",
+                provenance=Provenance(source="suricata_pcap", adapter="A"),
+            ),
+        ],
+        correlation=Correlation(level="corroborated", key="10.10.10.10+10.10.10.20+80"),
+    )
+    dos_triage = rule_based_triage(dos_bundle, settings)
+    assert "10.10.10.10 tới 10.10.10.20:80" in dos_triage.summary
+    assert any("port_direction" in m for m in dos_triage.missing_information)
+    assert validate_triage(dos_triage.model_dump_json(), dos_bundle, settings).ok is True
+
+    # 3. Unresolved direction -> missing_information includes unresolved warning
+    unres_alert = unk_alert.model_copy(
+        update={"attacker_ip": None, "victim_ip": None, "victim_port": None, "direction_basis": "unresolved"}
+    )
+    unres_triage = rule_based_triage(unk_bundle.model_copy(update={"alert": unres_alert}), settings)
+    assert any("hướng tấn công chưa xác định" in m for m in unres_triage.missing_information)

@@ -18,6 +18,7 @@ dlq_path: "data/dlq.jsonl"
 start_from: "oldest"
 late_window_seconds: 600  # Zeek ghi theo lô, có thể trễ vài phút (đã xác minh)
 zeek_delay_seconds: 300
+zeek_rotation_wait_seconds: 900
 response_signature_ids: [2002383]  # ET SCAN Potential FTP Brute-Force attempt response (đã xác minh trên lab)
 protected_assets:  # không bao giờ là đối tượng bị chặn
   - "10.10.10.20"  # VIC lab

@@ -14,7 +14,7 @@ from fixtures.build import append_lines, build_lab_verified_tree, rotate_zeek
 from soar.ai.fallback_rules import rule_based_triage
 from soar.ai.validator import validate_triage
 from soar.common.audit import AuditLog, verify_chain
-from soar.common.config import InventoryHost, Settings
+from soar.common.config import InventoryHost, Settings, load_settings
 from soar.common.models import EvidenceBundle
 from soar.integration.adapter_a_file import FileEveZeekAdapter
 from soar.integration.checkpoint import CheckpointStore
@@ -30,19 +30,23 @@ _HMAC_KEY = b"lab-verified-hmac-test-key-32bytes"
 
 
 class _RealpathSpyTransport:
-    """Wraps a Transport and counts realpath calls."""
+    """Wraps a Transport and records realpath, stat, and read paths."""
 
     def __init__(self, inner: Transport) -> None:
         self._inner = inner
         self.realpath_calls: list[str] = []
+        self.stat_paths: list[str] = []
+        self.read_paths: list[str] = []
 
     async def list_files(self, directory: str, glob: str) -> list[FileInfo]:
         return await self._inner.list_files(directory, glob)
 
     async def stat(self, path: str) -> FileInfo | None:
+        self.stat_paths.append(path)
         return await self._inner.stat(path)
 
     async def read(self, path: str, offset: int, max_bytes: int) -> bytes:
+        self.read_paths.append(path)
         return await self._inner.read(path, offset, max_bytes)
 
     async def read_all(self, path: str) -> bytes:
@@ -56,12 +60,42 @@ class _RealpathSpyTransport:
         await self._inner.close()
 
 
+class _NoInodeTransport:
+    """Wraps a Transport and strips inodes to simulate SFTP v3 (inode=None)."""
+
+    def __init__(self, inner: Transport) -> None:
+        self._inner = inner
+
+    async def list_files(self, directory: str, glob: str) -> list[FileInfo]:
+        files = await self._inner.list_files(directory, glob)
+        return [FileInfo(path=f.path, inode=None, size=f.size) for f in files]
+
+    async def stat(self, path: str) -> FileInfo | None:
+        info = await self._inner.stat(path)
+        if info is None:
+            return None
+        return FileInfo(path=info.path, inode=None, size=info.size)
+
+    async def read(self, path: str, offset: int, max_bytes: int) -> bytes:
+        return await self._inner.read(path, offset, max_bytes)
+
+    async def read_all(self, path: str) -> bytes:
+        return await self._inner.read_all(path)
+
+    async def realpath(self, path: str) -> str:
+        return await self._inner.realpath(path)
+
+    async def close(self) -> None:
+        await self._inner.close()
+
+
 def _make_settings(
     nsm_root: Path,
     work_dir: Path,
     *,
     zeek_logs: list[str] | None = None,
     zeek_delay_seconds: int = 300,
+    zeek_rotation_wait_seconds: int = 900,
     late_window_seconds: int = 600,
     ftp_conn_threshold: int = 10,
 ) -> Settings:
@@ -83,6 +117,7 @@ def _make_settings(
         start_from="oldest",
         late_window_seconds=late_window_seconds,
         zeek_delay_seconds=zeek_delay_seconds,
+        zeek_rotation_wait_seconds=zeek_rotation_wait_seconds,
         response_signature_ids=[2002383],
         protected_assets=[
             "10.10.10.20",
@@ -256,6 +291,10 @@ async def test_symlink_zeek_current_resolved_once_per_poll(tmp_path: Path) -> No
     try:
         await adapter.poll()
         assert transport.realpath_calls == [settings.zeek_dir]
+        assert str(paths["spool_conn_log"]) in transport.stat_paths
+        assert str(paths["spool_conn_log"]) in transport.read_paths
+        assert str(paths["conn_log"]) not in transport.stat_paths
+        assert str(paths["conn_log"]) not in transport.read_paths
         _, total = zeek_store.query("conn", limit=50)
         assert total == 15
 
@@ -370,6 +409,7 @@ async def test_zeek_rotation_tail_recovers_archive_no_loss_no_dup_and_midnight(t
         rows3, cnt3 = zeek_store.query("conn", limit=50)
         assert cnt3 == 10
         assert {"Cnight1", "CnightTail", "CnextDay1"} <= {r["uid"] for r in rows3}
+        assert "zeek_rotation_gap" not in Path(settings.audit_path).read_text(encoding="utf-8")
     finally:
         await adapter.close()
         ckpt.close()
@@ -534,3 +574,356 @@ async def test_zeek_real_json_extra_fields_ja4_and_verbatim_community_id(tmp_pat
     finally:
         await adapter.close()
         ckpt.close()
+
+
+def _conn_json_line(uid: str, ts_dt: datetime, orig_p: int = 41000) -> str:
+    return json.dumps(
+        {
+            "ts": ts_dt.timestamp(),
+            "uid": uid,
+            "id.orig_h": "10.10.10.10",
+            "id.orig_p": orig_p,
+            "id.resp_h": "10.10.10.20",
+            "id.resp_p": 21,
+            "proto": "tcp",
+            "duration": 0.1,
+            "conn_state": "SF",
+            "community_id": f"1:{uid}",
+        }
+    )
+
+
+async def test_sftp_fp_empty_rotation_recovers_archive_without_false_old_archive(tmp_path: Path) -> None:
+    nsm = tmp_path / "nsm"
+    work = tmp_path / "work"
+    base = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+    paths = build_lab_verified_tree(nsm, base)
+    paths["eve_live"].unlink()
+    # Start with a 0-byte live conn.log while 09:00-10:00 archive (ClabPrev0001) already exists.
+    paths["spool_conn_log"].write_bytes(b"")
+
+    settings = _make_settings(nsm, work, zeek_logs=["conn.log"])
+    fake_now = {"ts": base + timedelta(minutes=5)}
+    adapter, ckpt, zeek_store, _ = _open_adapter(
+        settings,
+        transport=_NoInodeTransport(LocalFileTransport()),
+        clock=lambda: fake_now["ts"],
+    )
+    try:
+        await adapter.poll()
+        ckpt_row = ckpt.get("zeek:conn.log")
+        assert ckpt_row is not None
+        assert ckpt_row.file_id == "fp:empty"
+        assert ckpt_row.offset == 0
+        assert zeek_store.query("conn", limit=50)[1] == 0
+
+        # Write lines to conn.log and rotate into 10:00:00-11:00:00.log.gz leaving a 0-byte new conn.log
+        append_lines(
+            paths["spool_conn_log"],
+            [
+                _conn_json_line("CfpEmpty1", base + timedelta(minutes=10), 41001),
+                _conn_json_line("CfpEmpty2", base + timedelta(minutes=20), 41002),
+            ],
+        )
+        rotate_zeek(nsm, "conn.log", base, base + timedelta(hours=1), new_lines=[])
+        fake_now["ts"] = base + timedelta(hours=1, minutes=1)
+
+        await adapter.poll()
+        rows2, cnt2 = zeek_store.query("conn", limit=50)
+        assert cnt2 == 2
+        assert {r["uid"] for r in rows2} == {"CfpEmpty1", "CfpEmpty2"}
+        assert "ClabPrev0001" not in {r["uid"] for r in rows2}
+
+        # Second rotation starting again from 0-byte fp:empty, ending with live line
+        append_lines(
+            paths["spool_conn_log"],
+            [_conn_json_line("CfpEmpty3", base + timedelta(hours=1, minutes=30), 41003)],
+        )
+        rotate_zeek(
+            nsm,
+            "conn.log",
+            base + timedelta(hours=1),
+            base + timedelta(hours=2),
+            new_lines=[_conn_json_line("CfpEmptyLive", base + timedelta(hours=2, minutes=1), 41004)],
+        )
+        fake_now["ts"] = base + timedelta(hours=2, minutes=2)
+
+        await adapter.poll()
+        rows3, cnt3 = zeek_store.query("conn", limit=50)
+        assert cnt3 == 4
+        assert {r["uid"] for r in rows3} == {"CfpEmpty1", "CfpEmpty2", "CfpEmpty3", "CfpEmptyLive"}
+    finally:
+        await adapter.close()
+        ckpt.close()
+
+
+async def test_zeek_rotation_keeps_old_checkpoint_while_gz_corrupt_or_missing_until_timeout(
+    tmp_path: Path,
+) -> None:
+    nsm = tmp_path / "nsm"
+    work = tmp_path / "work"
+    base = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+    paths = build_lab_verified_tree(nsm, base)
+    paths["eve_live"].unlink()
+    paths["spool_conn_log"].write_text(
+        "\n".join(
+            [
+                _conn_json_line("CwaitA1", base + timedelta(minutes=10), 41101),
+                _conn_json_line("CwaitA2", base + timedelta(minutes=11), 41102),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    settings = _make_settings(nsm, work, zeek_logs=["conn.log"], zeek_rotation_wait_seconds=300)
+    fake_now = {"ts": base + timedelta(minutes=15)}
+    adapter, ckpt, zeek_store, _ = _open_adapter(
+        settings,
+        transport=_NoInodeTransport(LocalFileTransport()),
+        clock=lambda: fake_now["ts"],
+    )
+    try:
+        await adapter.poll()
+        ckpt1 = ckpt.get("zeek:conn.log")
+        assert ckpt1 is not None and ckpt1.offset > 0
+
+        # Rotate with an unread tail line, but simulate a half-compressed corrupt .log.gz
+        append_lines(
+            paths["spool_conn_log"],
+            [_conn_json_line("CwaitTail", base + timedelta(minutes=59), 41103)],
+        )
+        arc1, _ = rotate_zeek(
+            nsm,
+            "conn.log",
+            base,
+            base + timedelta(hours=1),
+            new_lines=[_conn_json_line("CwaitNew", base + timedelta(hours=1, minutes=1), 41104)],
+        )
+        valid_gz = arc1.read_bytes()
+        arc1.write_bytes(valid_gz[: max(1, len(valid_gz) // 2)])
+
+        # Within wait deadline -> must keep old checkpoint and NOT emit zeek_rotation_gap
+        fake_now["ts"] = base + timedelta(hours=1, seconds=10)
+        await adapter.poll()
+        ckpt_waiting = ckpt.get("zeek:conn.log")
+        assert ckpt_waiting == ckpt1
+        assert zeek_store.query("conn", limit=50)[1] == 2
+        assert "zeek_rotation_gap" not in Path(settings.audit_path).read_text(encoding="utf-8")
+
+        # Archive finishes compressing within 300s -> recovers tail AND reads new live file
+        arc1.write_bytes(valid_gz)
+        fake_now["ts"] = base + timedelta(hours=1, seconds=120)
+        await adapter.poll()
+        rows_rec, cnt_rec = zeek_store.query("conn", limit=50)
+        assert cnt_rec == 4
+        assert {r["uid"] for r in rows_rec} == {"CwaitA1", "CwaitA2", "CwaitTail", "CwaitNew"}
+        assert "zeek_rotation_gap" not in Path(settings.audit_path).read_text(encoding="utf-8")
+
+        # Now rotate again and delete the archive so it never appears; wait until timeout
+        arc2, _ = rotate_zeek(
+            nsm,
+            "conn.log",
+            base + timedelta(hours=1),
+            base + timedelta(hours=2),
+            new_lines=[_conn_json_line("CwaitAfterGap", base + timedelta(hours=2, minutes=1), 41105)],
+        )
+        arc2.unlink()
+        ckpt_pre_gap = ckpt.get("zeek:conn.log")
+
+        fake_now["ts"] = base + timedelta(hours=2, seconds=5)
+        await adapter.poll()
+        assert ckpt.get("zeek:conn.log") == ckpt_pre_gap
+        assert "zeek_rotation_gap" not in Path(settings.audit_path).read_text(encoding="utf-8")
+
+        fake_now["ts"] = base + timedelta(hours=2, seconds=310)
+        await adapter.poll()
+        rows_gap, cnt_gap = zeek_store.query("conn", limit=50)
+        assert cnt_gap == 5
+        assert "CwaitAfterGap" in {r["uid"] for r in rows_gap}
+        assert "zeek_rotation_gap" in Path(settings.audit_path).read_text(encoding="utf-8")
+    finally:
+        await adapter.close()
+        ckpt.close()
+
+
+async def test_zeek_rotation_multi_hour_long_session_and_hour_boundary(tmp_path: Path) -> None:
+    nsm = tmp_path / "nsm"
+    work = tmp_path / "work"
+    base = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+    paths = build_lab_verified_tree(nsm, base)
+    paths["eve_live"].unlink()
+    # Long-lived connection in 10:00-11:00 file whose ts is 09:58 (< 10:00!)
+    paths["spool_conn_log"].write_text(
+        _conn_json_line("Clong0958", base - timedelta(minutes=2), 41200) + "\n",
+        encoding="utf-8",
+    )
+
+    settings = _make_settings(nsm, work, zeek_logs=["conn.log"])
+    fake_now = {"ts": base + timedelta(minutes=5)}
+    adapter, ckpt, zeek_store, _ = _open_adapter(
+        settings,
+        transport=_NoInodeTransport(LocalFileTransport()),
+        clock=lambda: fake_now["ts"],
+    )
+    try:
+        await adapter.poll()
+        assert zeek_store.query("conn", limit=50)[1] == 1
+
+        # Service pauses across 3 hourly rotations: 10:00-11:00, 11:00-12:00, 12:00-13:00
+        append_lines(
+            paths["spool_conn_log"],
+            [_conn_json_line("Chour10Tail", base + timedelta(minutes=45), 41201)],
+        )
+        rotate_zeek(
+            nsm,
+            "conn.log",
+            base,
+            base + timedelta(hours=1),
+            new_lines=[_conn_json_line("Chour11Mid", base + timedelta(hours=1, minutes=30), 41202)],
+        )
+        rotate_zeek(
+            nsm,
+            "conn.log",
+            base + timedelta(hours=1),
+            base + timedelta(hours=2),
+            new_lines=[_conn_json_line("Chour12Mid", base + timedelta(hours=2, minutes=30), 41203)],
+        )
+        rotate_zeek(
+            nsm,
+            "conn.log",
+            base + timedelta(hours=2),
+            base + timedelta(hours=3),
+            new_lines=[_conn_json_line("Chour13Live", base + timedelta(hours=3, minutes=5), 41204)],
+        )
+        fake_now["ts"] = base + timedelta(hours=3, minutes=10)
+
+        await adapter.poll()
+        rows, cnt = zeek_store.query("conn", limit=50)
+        assert cnt == 5
+        assert {r["uid"] for r in rows} == {
+            "Clong0958",
+            "Chour10Tail",
+            "Chour11Mid",
+            "Chour12Mid",
+            "Chour13Live",
+        }
+        assert "zeek_rotation_gap" not in Path(settings.audit_path).read_text(encoding="utf-8")
+
+        # Half-open [start, end) check at exact boundary 11:00:00.0
+        assert (
+            adapter._match_zeek_archive_range(
+                "conn.10:00:00-11:00:00.log.gz",
+                "conn",
+                base,
+                (base + timedelta(hours=1)).timestamp(),
+                False,
+            )
+            is None
+        )
+        assert (
+            adapter._match_zeek_archive_range(
+                "conn.11:00:00-12:00:00.log.gz",
+                "conn",
+                base,
+                (base + timedelta(hours=1)).timestamp(),
+                False,
+            )
+            is not None
+        )
+    finally:
+        await adapter.close()
+        ckpt.close()
+
+
+async def test_zeek_rotation_prev_day_wrap_in_next_day_dir_and_no_inode(tmp_path: Path) -> None:
+    nsm = tmp_path / "nsm"
+    work = tmp_path / "work"
+    base = datetime(2026, 12, 1, 23, 30, 0, tzinfo=UTC)
+    next_day = datetime(2026, 12, 2, 0, 5, 0, tzinfo=UTC)
+    paths = build_lab_verified_tree(nsm, base)
+    paths["eve_live"].unlink()
+    paths["prev_conn_archive"].unlink()
+    paths["spool_conn_log"].write_text(
+        _conn_json_line("Cwrap1", base + timedelta(minutes=10), 41301) + "\n",
+        encoding="utf-8",
+    )
+
+    settings = _make_settings(nsm, work, zeek_logs=["conn.log"])
+    fake_now = {"ts": base + timedelta(minutes=15)}
+    adapter, ckpt, zeek_store, _ = _open_adapter(
+        settings,
+        transport=_NoInodeTransport(LocalFileTransport()),
+        clock=lambda: fake_now["ts"],
+    )
+    try:
+        await adapter.poll()
+        assert zeek_store.query("conn", limit=50)[1] == 1
+
+        append_lines(
+            paths["spool_conn_log"],
+            [_conn_json_line("CwrapTail", base + timedelta(minutes=25), 41302)],
+        )
+        # Put 23:00:00-00:00:00.log.gz inside 2026-12-02/ to exercise allow_prev_day_wrap
+        arc_wrap, _ = rotate_zeek(
+            nsm,
+            "conn.log",
+            datetime(2026, 12, 1, 23, 0, 0, tzinfo=UTC),
+            datetime(2026, 12, 2, 0, 0, 0, tzinfo=UTC),
+            new_lines=[_conn_json_line("CwrapNext", next_day, 41303)],
+            archive_date=next_day,
+        )
+        assert arc_wrap.parent.name == "2026-12-02"
+        fake_now["ts"] = next_day + timedelta(minutes=1)
+
+        await adapter.poll()
+        rows, cnt = zeek_store.query("conn", limit=50)
+        assert cnt == 3
+        assert {r["uid"] for r in rows} == {"Cwrap1", "CwrapTail", "CwrapNext"}
+        assert "zeek_rotation_gap" not in Path(settings.audit_path).read_text(encoding="utf-8")
+    finally:
+        await adapter.close()
+        ckpt.close()
+
+
+async def test_zeek_archive_root_when_zeek_dir_points_to_spool(tmp_path: Path) -> None:
+    nsm = tmp_path / "nsm"
+    work = tmp_path / "work"
+    nsm.mkdir(parents=True)
+    # 1. Shipped settings.yaml loads cleanly with zeek_rotation_wait_seconds=900
+    shipped = load_settings("config/settings.yaml")
+    assert shipped.zeek_rotation_wait_seconds == 900
+
+    # 2. When zeek_dir points straight to spool/logger and zeek_archive_dir stays /nsm/zeek/logs,
+    #    _zeek_archive_root() must NOT strip spool/logger into /nsm/zeek/spool.
+    spool_settings = shipped.model_copy(
+        update={
+            "zeek_dir": "/nsm/zeek/spool/logger",
+            "checkpoint_db": str(work / "soar.db"),
+            "audit_path": str(work / "audit.jsonl"),
+            "dlq_path": str(work / "dlq.jsonl"),
+        }
+    )
+    adapter, ckpt, _, _ = _open_adapter(spool_settings)
+    try:
+        assert adapter._zeek_archive_root() == "/nsm/zeek/logs"
+    finally:
+        await adapter.close()
+        ckpt.close()
+
+    # 3. Also verify when zeek_archive_dir is left at default without model_fields_set
+    implicit_default = Settings(
+        so_host="10.10.1.2",
+        so_user="soar-reader",
+        ssh_key_path=str(work / "fake_key"),
+        zeek_dir="/nsm/zeek/spool/logger",
+        checkpoint_db=str(work / "soar2.db"),
+        audit_path=str(work / "audit2.jsonl"),
+        dlq_path=str(work / "dlq2.jsonl"),
+    )
+    adapter2, ckpt2, _, _ = _open_adapter(implicit_default)
+    try:
+        assert adapter2._zeek_archive_root() == "/nsm/zeek/logs"
+    finally:
+        await adapter2.close()
+        ckpt2.close()

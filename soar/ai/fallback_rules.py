@@ -64,6 +64,12 @@ def _collect_missing_info(bundle: EvidenceBundle) -> list[str]:
             out.append(f"{it.type}: dữ liệu đã bị cắt bớt ({it.note or 'truncated'}) [{it.item_id}]")
         if it.ambiguous:
             out.append(f"{it.type}: nhiều flow ứng viên, chưa xác định được [{it.item_id}]")
+    if bundle.alert.direction_basis in ("port_direction", "alert_src_assumed"):
+        out.append(
+            f"hướng tấn công suy từ {bundle.alert.direction_basis}, chưa xác nhận bằng Zeek conn (community_id)"
+        )
+    elif bundle.alert.direction_basis == "unresolved":
+        out.append("hướng tấn công chưa xác định (Suricata và Zeek mâu thuẫn hoặc thiếu dữ liệu)")
     if bundle.correlation.level != "corroborated":
         out.append(f"correlation={bundle.correlation.level}: chưa có ≥2 nguồn độc lập khớp nhau")
     return out
@@ -200,10 +206,23 @@ def rule_based_triage(bundle: EvidenceBundle, settings: Settings) -> Triage:
     base_evidence: list[TriageEvidence] = [
         TriageEvidence(field="src_ip", value=str(alert.src_ip), source="normalized_alert"),
         TriageEvidence(field="dst_ip", value=str(alert.dst_ip), source="normalized_alert"),
+        TriageEvidence(field="direction_basis", value=alert.direction_basis, source="normalized_alert"),
     ]
     if alert.dst_port is not None:
         base_evidence.append(
             TriageEvidence(field="dst_port", value=alert.dst_port, source="normalized_alert")
+        )
+    if alert.attacker_ip is not None:
+        base_evidence.append(
+            TriageEvidence(field="attacker_ip", value=str(alert.attacker_ip), source="normalized_alert")
+        )
+    if alert.victim_ip is not None:
+        base_evidence.append(
+            TriageEvidence(field="victim_ip", value=str(alert.victim_ip), source="normalized_alert")
+        )
+    if alert.victim_port is not None:
+        base_evidence.append(
+            TriageEvidence(field="victim_port", value=alert.victim_port, source="normalized_alert")
         )
 
     evidence_refs: list[str] = []
@@ -308,10 +327,10 @@ def rule_based_triage(bundle: EvidenceBundle, settings: Settings) -> Triage:
             level="medium",
             basis=f"{available_conn.item_id}: conn_state=S0 count={s0_count}",
         )
-        dst_port_str = str(alert.dst_port) if alert.dst_port is not None else "unknown"
+        dst_port_str = str(vport_val) if vport_val is not None else "unknown"
         summary = (
-            f"Phát hiện flood kết nối trạng thái S0 từ một nguồn đơn lẻ {alert.src_ip} "
-            f"tới {alert.dst_ip}:{dst_port_str} ({s0_count} phiên S0)."
+            f"Phát hiện flood kết nối trạng thái S0 từ một nguồn đơn lẻ {attacker_label} "
+            f"tới {victim_label}:{dst_port_str} ({s0_count} phiên S0)."
         )
         rationale = (
             f"Bằng chứng {available_conn.item_id} cho thấy flood lưu lượng từ một nguồn "
@@ -319,7 +338,7 @@ def rule_based_triage(bundle: EvidenceBundle, settings: Settings) -> Triage:
         )
         investigation = [
             "Kiểm tra trạng thái lắng nghe dịch vụ và tài nguyên trên máy đích",
-            "Theo dõi thêm lưu lượng theo src_ip trong conn.log và PCAP nếu có",
+            f"Theo dõi thêm lưu lượng theo {attacker_label} trong conn.log và PCAP nếu có",
         ]
     else:
         label = "unknown"
@@ -343,8 +362,9 @@ def rule_based_triage(bundle: EvidenceBundle, settings: Settings) -> Triage:
             level="medium" if severity_level == "medium" else "low",
             basis=f"normalized_alert.signature={alert.signature}",
         )
+        vport_str = f":{vport_val}" if vport_val is not None else ""
         summary = (
-            f"Cảnh báo '{alert.signature}' từ {alert.src_ip} tới {alert.dst_ip} "
+            f"Cảnh báo '{alert.signature}' từ {attacker_label} tới {victim_label}{vport_str} "
             "chưa khớp luật phân loại tự động (fallback)."
         )
         rationale = (

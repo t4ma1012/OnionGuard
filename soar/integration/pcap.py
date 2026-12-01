@@ -35,15 +35,30 @@ class PcapProvider(Protocol):
 def flow_key(alert: NormalizedAlert, window_seconds: int = 300) -> dict[str, Any]:
     """Build a flow lookup key from *alert* with an event_time +- *window_seconds* range."""
     delta = timedelta(seconds=window_seconds)
+    src_ip = str(alert.attacker_ip or alert.src_ip)
+    dst_ip = str(alert.victim_ip or alert.dst_ip)
+    dst_port = alert.victim_port if alert.victim_port is not None else alert.dst_port
+    if (
+        alert.attacker_ip is not None
+        and alert.victim_ip is not None
+        and alert.attacker_ip == alert.dst_ip
+        and alert.victim_ip == alert.src_ip
+    ):
+        src_port = alert.dst_port
+    else:
+        src_port = alert.src_port
     return {
         "event_time": alert.event_time.isoformat(),
         "window_seconds": window_seconds,
         "time_from": (alert.event_time - delta).isoformat(),
         "time_to": (alert.event_time + delta).isoformat(),
-        "src_ip": str(alert.src_ip),
-        "dst_ip": str(alert.dst_ip),
-        "src_port": alert.src_port,
-        "dst_port": alert.dst_port,
+        "src_ip": src_ip,
+        "dst_ip": dst_ip,
+        "src_port": src_port,
+        "dst_port": dst_port,
+        "attacker_ip": str(alert.attacker_ip) if alert.attacker_ip is not None else None,
+        "victim_ip": str(alert.victim_ip) if alert.victim_ip is not None else None,
+        "victim_port": alert.victim_port,
         "protocol": alert.protocol,
         "community_id": alert.community_id,
     }

@@ -447,7 +447,10 @@ async def test_no_inode_transport_eve_and_zeek_rotation(tmp_path: Path) -> None:
 
     settings = _make_settings(nsm, work, zeek_logs=["conn.log"])
     transport = _NoInodeTransport(LocalFileTransport())
-    adapter, ckpt, _, zeek_store, _, _ = _open_adapter(settings, transport)
+    fake_now = {"now": base}
+    adapter, ckpt, _, zeek_store, _, _ = _open_adapter(
+        settings, transport, clock=lambda: fake_now["now"]
+    )
     try:
         assert await adapter.poll() == []
         conn_ckpt_empty = ckpt.get("zeek:conn.log")
@@ -503,6 +506,12 @@ async def test_no_inode_transport_eve_and_zeek_rotation(tmp_path: Path) -> None:
 
         alerts2 = await adapter.poll()
         assert [a.signature for a in alerts2] == ["FIXTURE sftp eve 2", "FIXTURE sftp eve 3"]
+        # Within zeek_rotation_wait_seconds, Zeek keeps old checkpoint waiting for .log.gz
+        assert "zeek_rotation_gap" not in Path(settings.audit_path).read_text(encoding="utf-8")
+
+        # Advance fake clock past zeek_rotation_wait_seconds -> gap audited and new file read
+        fake_now["now"] = base + timedelta(seconds=settings.zeek_rotation_wait_seconds + 1)
+        assert await adapter.poll() == []
 
         audit_after_rot = Path(settings.audit_path).read_text(encoding="utf-8")
         assert "zeek_rotation_gap" in audit_after_rot
@@ -612,8 +621,9 @@ async def test_no_inode_small_file_append_and_same_prefix_tail_check(tmp_path: P
     conn2.write_text(header + "\n" + _conn_line("Cold1", 1.0) + "\n", encoding="utf-8")
 
     settings2 = _make_settings(nsm2, work2, zeek_logs=["conn.log"])
+    fake_now2 = {"now": base}
     adapter2, ckpt2, _, zeek_store2, _, _ = _open_adapter(
-        settings2, _NoInodeTransport(LocalFileTransport())
+        settings2, _NoInodeTransport(LocalFileTransport()), clock=lambda: fake_now2["now"]
     )
     try:
         await adapter2.poll()
@@ -630,6 +640,13 @@ async def test_no_inode_small_file_append_and_same_prefix_tail_check(tmp_path: P
             + "\n",
             encoding="utf-8",
         )
+        # First poll detects tail_hash mismatch and holds old checkpoint waiting for .log.gz
+        await adapter2.poll()
+        _, t_wait = zeek_store2.query("conn", limit=50)
+        assert t_wait == 1
+
+        # Advance fake clock past zeek_rotation_wait_seconds -> gap audited and new file read
+        fake_now2["now"] = base + timedelta(seconds=settings2.zeek_rotation_wait_seconds + 1)
         await adapter2.poll()
         rows2, t2 = zeek_store2.query("conn", limit=50)
         assert t2 == 3

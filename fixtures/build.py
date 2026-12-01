@@ -403,17 +403,20 @@ def rotate_zeek(
     start_dt: datetime,
     end_dt: datetime,
     new_lines: Sequence[str] = (),
+    *,
+    archive_date: datetime | None = None,
 ) -> tuple[Path, Path]:
     """Rotate a live Zeek log into ``zeek/logs/<YYYY-MM-DD>/<type>.<HH:MM:SS>-<HH:MM:SS>.log.gz``."""
     start_utc = _ensure_utc(start_dt)
     end_utc = _ensure_utc(end_dt)
+    dir_utc = _ensure_utc(archive_date) if archive_date is not None else start_utc
     zeek_logs_dir = root / "zeek" / "logs"
     zeek_current = zeek_logs_dir / "current"
     live_dir = zeek_current.resolve() if zeek_current.exists() else zeek_current
     live_path = live_dir / log_name
 
     log_type = log_name[:-4] if log_name.endswith(".log") else log_name
-    dated_dir = zeek_logs_dir / start_utc.strftime("%Y-%m-%d")
+    dated_dir = zeek_logs_dir / dir_utc.strftime("%Y-%m-%d")
     dated_dir.mkdir(parents=True, exist_ok=True)
     archive_name = f"{log_type}.{start_utc:%H:%M:%S}-{end_utc:%H:%M:%S}.log.gz"
     archive_path = dated_dir / archive_name

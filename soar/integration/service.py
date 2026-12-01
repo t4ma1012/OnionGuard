@@ -24,11 +24,15 @@ CREATE TABLE IF NOT EXISTS bundles (
     bundle_id TEXT PRIMARY KEY,
     alert_id TEXT NOT NULL,
     json TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    forwarded INTEGER NOT NULL DEFAULT 0
 )
 """
 
 _BUNDLES_ALERT_INDEX_SQL = "CREATE INDEX IF NOT EXISTS idx_bundles_alert_id ON bundles (alert_id)"
+_BUNDLES_FORWARDED_INDEX_SQL = (
+    "CREATE INDEX IF NOT EXISTS idx_bundles_forwarded ON bundles (forwarded, created_at)"
+)
 
 _PENDING_ALERTS_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS pending_alerts (
@@ -84,9 +88,71 @@ class IntegrationService:
 
         with transaction(self._conn):
             self._conn.execute(_BUNDLES_SCHEMA_SQL)
+            bundle_cols = {
+                str(row["name"])
+                for row in self._conn.execute("PRAGMA table_info(bundles)").fetchall()
+            }
+            if "forwarded" not in bundle_cols:
+                self._conn.execute(
+                    "ALTER TABLE bundles ADD COLUMN forwarded INTEGER NOT NULL DEFAULT 0"
+                )
             self._conn.execute(_BUNDLES_ALERT_INDEX_SQL)
+            self._conn.execute(_BUNDLES_FORWARDED_INDEX_SQL)
             self._conn.execute(_PENDING_ALERTS_SCHEMA_SQL)
             self._conn.execute(_PENDING_ALERTS_READY_INDEX_SQL)
+
+        self._queued_bundle_ids: set[str] = set()
+        self._reload_unforwarded_sync()
+
+    def _reload_unforwarded_sync(self) -> int:
+        rows = self._conn.execute(
+            """
+            SELECT bundle_id, json
+            FROM bundles
+            WHERE forwarded = 0
+            ORDER BY created_at ASC, bundle_id ASC
+            """
+        ).fetchall()
+        reloaded = 0
+        for row in rows:
+            bundle_id = str(row["bundle_id"])
+            if bundle_id in self._queued_bundle_ids:
+                continue
+            bundle = EvidenceBundle.model_validate_json(str(row["json"]))
+            try:
+                self._queue.put_nowait(bundle)
+            except asyncio.QueueFull:
+                break
+            self._queued_bundle_ids.add(bundle_id)
+            reloaded += 1
+        return reloaded
+
+    async def _reload_unforwarded_async(self) -> None:
+        rows = self._conn.execute(
+            """
+            SELECT bundle_id, json
+            FROM bundles
+            WHERE forwarded = 0
+            ORDER BY created_at ASC, bundle_id ASC
+            """
+        ).fetchall()
+        for row in rows:
+            bundle_id = str(row["bundle_id"])
+            if bundle_id in self._queued_bundle_ids:
+                continue
+            bundle = EvidenceBundle.model_validate_json(str(row["json"]))
+            await self._queue.put(bundle)
+            self._queued_bundle_ids.add(bundle_id)
+
+    def mark_forwarded(self, bundle_id: str) -> bool:
+        """Mark *bundle_id* as forwarded (forwarded=1) so it is not re-queued on restart."""
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "UPDATE bundles SET forwarded = 1 WHERE bundle_id = ?",
+                (bundle_id,),
+            )
+        self._queued_bundle_ids.discard(bundle_id)
+        return cur.rowcount > 0
 
     def pending_count(self) -> int:
         """Return the number of alerts currently waiting in the durable pending_alerts queue."""
@@ -104,7 +170,8 @@ class IntegrationService:
         return EvidenceBundle.model_validate_json(str(row["json"]))
 
     async def run_once(self) -> list[EvidenceBundle]:
-        """Poll alerts, defer until zeek_delay_seconds elapses, build bundles, and enqueue."""
+        """Poll alerts, defer non-Zeek until zeek_delay_seconds elapses, build bundles, and enqueue."""
+        await self._reload_unforwarded_async()
         alerts = await self._source.poll()
         now_dt = self._clock()
         if now_dt.tzinfo is None or now_dt.utcoffset() is None:
@@ -117,7 +184,8 @@ class IntegrationService:
             deferred: list[tuple[str, float]] = []
             with transaction(self._conn):
                 for alert in alerts:
-                    ready_dt = alert.event_time + delay
+                    alert_delay = timedelta(0) if alert.source == "zeek" else delay
+                    ready_dt = alert.event_time + alert_delay
                     ready_epoch = ready_dt.timestamp()
                     alert_json = canonical_json(alert.model_dump(mode="json"))
                     self._conn.execute(
@@ -152,7 +220,8 @@ class IntegrationService:
         built: list[EvidenceBundle] = []
         for row in due_rows:
             alert = NormalizedAlert.model_validate_json(str(row["alert_json"]))
-            if now_dt < alert.event_time + delay:
+            alert_delay = timedelta(0) if alert.source == "zeek" else delay
+            if now_dt < alert.event_time + alert_delay:
                 continue
             bundle = await self._builder.build(alert)
             bundle_json = canonical_json(bundle.model_dump(mode="json"))
@@ -161,8 +230,8 @@ class IntegrationService:
             with transaction(self._conn):
                 self._conn.execute(
                     """
-                    INSERT OR REPLACE INTO bundles (bundle_id, alert_id, json, created_at)
-                    VALUES (?, ?, ?, ?)
+                    INSERT OR REPLACE INTO bundles (bundle_id, alert_id, json, created_at, forwarded)
+                    VALUES (?, ?, ?, ?, 0)
                     """,
                     (
                         bundle.bundle_id,
@@ -186,6 +255,7 @@ class IntegrationService:
                 },
             )
             await self._queue.put(bundle)
+            self._queued_bundle_ids.add(bundle.bundle_id)
             built.append(bundle)
 
         return built
