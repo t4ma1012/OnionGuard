@@ -59,3 +59,12 @@
 | 12-02 01:13 | claude | tạo docs/GIAI_THICH/2026-12-02-phase-0-2-3-ai-soar.md |  |
 | 12-02 01:13 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && cat > docs/CAU_HOI.md <<'EOF' # Câu hỏi chờ … |  |
 | 12-02 01:15 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && tail -12 /tmp/claude-1000/-mnt-d-HK3-NT534-A… |  |
+| 12-02 01:15 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && F=docs/GIAI_THICH/2026-12-02-phase-0-2-3-ai-… |  |
+| 12-02 01:49 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' def edit(p, a, b): s=open(… |  |
+| 12-02 01:49 | claude | tạo soar/common/safety.py |  |
+| 12-02 01:49 | claude | tạo soar/integration/direction.py |  |
+| 12-02 01:50 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' def edit(p, a, b, cnt=1): … |  |
+| 12-02 01:50 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv/bin/python -m pytest -q tests/unit/tes… |  |
+| 12-02 01:50 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && grep -n "late_window_seconds == 120" tests/u… |  |
+| 12-02 01:50 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' p='soar/ai/fallback_rules.… |  |
+| 12-02 01:51 | Gemini:agy | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && git add -A && git commit -qm "checkpoint tru… |  |

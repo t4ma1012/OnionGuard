@@ -66,7 +66,13 @@ class Settings(BaseModel):
     audit_path: str = "data/audit.jsonl"
     dlq_path: str = "data/dlq.jsonl"
     start_from: Literal["oldest", "live_end"] = "oldest"
-    late_window_seconds: int = Field(default=120, ge=0)
+    # Zeek writes in batches; logs may appear minutes after the traffic (verified on lab).
+    late_window_seconds: int = Field(default=600, ge=0)
+    zeek_delay_seconds: int = Field(default=300, ge=0)
+    # Suricata sids that fire on the server RESPONSE (src_ip = victim). 2002383 verified on lab.
+    response_signature_ids: list[int] = Field(default_factory=lambda: [2002383])
+    # Never a block target (victims, SO, VM5, host). Inventory IPs are added automatically.
+    protected_assets: list[IPvAnyAddress] = Field(default_factory=list)
     ftp_window_seconds: int = Field(default=60, gt=0)
     ftp_530_threshold: int = Field(default=10, gt=0)
     s0_window_seconds: int = Field(default=10, gt=0)

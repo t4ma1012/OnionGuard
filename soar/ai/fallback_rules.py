@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 from typing import Any
 
-from soar.ai.targets import is_lab_ip, is_mgmt_ip, resolve_target
+from soar.ai.targets import resolve_target
 from soar.common.config import Settings
 from soar.common.models import (
     AttackHypothesis,
@@ -20,6 +20,7 @@ from soar.common.models import (
     Triage,
     TriageEvidence,
 )
+from soar.common.safety import block_target_violation
 
 ENFORCEMENT_TEXT = (
     "endpoint-level containment on victim host (drop inbound from block_src_ip on lab iface) "
@@ -138,16 +139,10 @@ def _build_recommended_response(
         return RecommendedResponse(action="none", requires_human_approval=True)
 
     alert = bundle.alert
-    target = resolve_target(settings, alert.dst_ip)
-    if target is None:
+    if alert.direction_basis == "unresolved" or alert.attacker_ip is None or alert.victim_ip is None:
         return RecommendedResponse(action="none", requires_human_approval=True)
-
-    if not is_lab_ip(alert.src_ip, settings) or is_mgmt_ip(alert.src_ip, settings):
-        return RecommendedResponse(action="none", requires_human_approval=True)
-
-    src_addr = ipaddress.ip_address(str(alert.src_ip))
-    mgmt_addr = ipaddress.ip_address(target["management_ip"])
-    if src_addr == mgmt_addr:
+    target = resolve_target(settings, alert.victim_ip)
+    if target is None or block_target_violation(alert.attacker_ip, settings, victim_ip=alert.victim_ip):
         return RecommendedResponse(action="none", requires_human_approval=True)
 
     policy_hint = "PCY-CONTAIN-FTP-BRUTE" if label == "brute-force-ftp" else "PCY-CONTAIN-DOS"
@@ -156,7 +151,7 @@ def _build_recommended_response(
         target_host_id=target["target_host_id"],
         management_ip=ipaddress.ip_address(target["management_ip"]),
         lab_ip=ipaddress.ip_address(target["lab_ip"]),
-        block_src_ip=ipaddress.ip_address(str(alert.src_ip)),
+        block_src_ip=ipaddress.ip_address(str(alert.attacker_ip)),
         enforcement=ENFORCEMENT_TEXT,
         requires_human_approval=True,
         policy_hint=policy_hint,

@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from soar.common.config import Settings
 from soar.common.models import EvidenceBundle, Triage
+from soar.common.safety import block_target_violation
 
 MITRE_ID_RE = re.compile(r"^T\d{4}(\.\d{3})?$")
 CONTAINABLE_LABELS = {"brute-force-ftp", "dos"}
@@ -59,19 +60,17 @@ def _resolve_target(settings: Settings, lab_ip: Any) -> dict[str, Any] | None:
 
 
 def _contain_allowed(bundle: EvidenceBundle, settings: Settings) -> tuple[dict[str, Any] | None, str]:
-    """Return the IP fields copied from alert + inventory, or (None, reason). Fail-closed."""
+    """Return the IP fields copied from alert direction + inventory, or (None, reason). Fail-closed."""
     alert = bundle.alert
-    target = _resolve_target(settings, alert.dst_ip)
+    if alert.direction_basis == "unresolved" or alert.attacker_ip is None or alert.victim_ip is None:
+        return None, "attack direction unresolved"
+    target = _resolve_target(settings, alert.victim_ip)
     if target is None:
-        return None, f"target for lab_ip {alert.dst_ip} not in inventory"
-    src = ipaddress.ip_address(str(alert.src_ip))
-    if src not in ipaddress.ip_network(settings.lab_cidr):
-        return None, f"block_src_ip {src} not in lab_cidr"
-    if src in ipaddress.ip_network(settings.mgmt_cidr):
-        return None, f"block_src_ip {src} in mgmt_cidr"
-    if str(src) == str(target["management_ip"]):
-        return None, "block_src_ip equals management_ip"
-    return {**target, "block_src_ip": src}, ""
+        return None, f"target for victim/lab_ip {alert.victim_ip} not in inventory"
+    why = block_target_violation(alert.attacker_ip, settings, victim_ip=alert.victim_ip)
+    if why:
+        return None, why
+    return {**target, "block_src_ip": ipaddress.ip_address(str(alert.attacker_ip))}, ""
 
 
 def _missing_info_from_flags(bundle: EvidenceBundle) -> list[str]:
@@ -85,6 +84,10 @@ def _missing_info_from_flags(bundle: EvidenceBundle) -> list[str]:
             out.append(f"{it.type}: dữ liệu đã bị cắt bớt ({it.note or 'truncated'}) [{it.item_id}]")
         if it.ambiguous:
             out.append(f"{it.type}: nhiều flow ứng viên, chưa xác định được [{it.item_id}]")
+    if bundle.alert.direction_basis in ("port_direction", "alert_src_assumed"):
+        out.append(f"hướng tấn công suy từ {bundle.alert.direction_basis}, chưa xác nhận bằng Zeek conn (community_id)")
+    elif bundle.alert.direction_basis == "unresolved":
+        out.append("hướng tấn công chưa xác định (Suricata và Zeek mâu thuẫn hoặc thiếu dữ liệu)")
     if bundle.correlation.level != "corroborated":
         out.append(f"correlation={bundle.correlation.level}: chưa có ≥2 nguồn độc lập khớp nhau")
     return out

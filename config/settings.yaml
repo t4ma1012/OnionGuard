@@ -15,7 +15,15 @@ checkpoint_db: "data/soar.db"
 audit_path: "data/audit.jsonl"
 dlq_path: "data/dlq.jsonl"
 start_from: "oldest"
-late_window_seconds: 120
+late_window_seconds: 600  # Zeek ghi theo lô, có thể trễ vài phút (đã xác minh)
+zeek_delay_seconds: 300
+response_signature_ids: [2002383]  # ET SCAN Potential FTP Brute-Force attempt response (đã xác minh trên lab)
+protected_assets:  # không bao giờ là đối tượng bị chặn
+  - "10.10.10.20"  # VIC lab
+  - "10.10.10.30"  # MS2
+  - "10.10.1.2"    # Security Onion
+  - "10.10.1.30"   # VM5
+  - "10.10.1.1"    # host
 ftp_window_seconds: 60
 ftp_530_threshold: 10
 s0_window_seconds: 10

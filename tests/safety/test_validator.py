@@ -17,6 +17,7 @@ from soar.common.models import (
     OriginalRef,
     Provenance,
 )
+from soar.integration.direction import confirm_with_conn, resolve_static
 
 BID = "ev-bundle-test"
 
@@ -45,6 +46,7 @@ def bundle(src: str = "10.10.10.10", dst: str = "10.10.10.20", pcap: bool = Fals
         event_time=datetime(2026, 12, 1, 10, 0, tzinfo=UTC), src_ip=src, dst_ip=dst, src_port=40000,
         dst_port=21, protocol="tcp", signature="SOAR zeek-heuristic: repeated FTP 530 login failures",
     )
+    alert = resolve_static(alert, settings())
     return EvidenceBundle(bundle_id=BID, alert=alert, evidence_items=items,
                           correlation=Correlation(level="partial", key="src+dst+dport+window"))
 
@@ -218,3 +220,54 @@ def test_isolate_sim_is_labelled_as_simulation() -> None:
     r = run(o)
     assert r.triage is not None
     assert "simulated" in (r.triage.recommended_response.enforcement or "")
+
+
+def _response_alert_bundle(conn_orig: str | None = None) -> EvidenceBundle:
+    """Verified lab case: sid 2002383 fires on the server reply, so src_ip is the VICTIM."""
+    b = bundle()
+    a = NormalizedAlert(
+        internal_id="evt-1", source="suricata", original_ref=OriginalRef(sid_or_uid="2002383", index_or_file="eve"),
+        event_time=datetime(2026, 12, 1, 10, 0, tzinfo=UTC), src_ip="10.10.10.20", src_port=21,
+        dst_ip="10.10.10.10", dst_port=40000, protocol="tcp", community_id="1:abc=",
+        signature="ET SCAN Potential FTP Brute-Force attempt response",
+    )
+    a = resolve_static(a, settings())
+    if conn_orig:
+        a = confirm_with_conn(a, {"community_id": "1:abc=", "id.orig_h": conn_orig,
+                                  "id.resp_h": "10.10.10.20", "id.resp_p": 21})
+    return b.model_copy(update={"alert": a})
+
+
+def test_response_rule_never_blocks_the_victim() -> None:
+    """Naive src_ip choice would block VIC 10.10.10.20; direction logic must pick the attacker."""
+    o = good()
+    o["evidence"] = []
+    o["recommended_response"]["block_src_ip"] = "10.10.10.20"  # LLM falls for the naive src_ip
+    r = run(o, _response_alert_bundle())
+    assert r.ok and r.triage is not None, r.errors
+    rr = r.triage.recommended_response
+    assert str(rr.block_src_ip) == "10.10.10.10" and str(rr.lab_ip) == "10.10.10.20"
+
+
+def test_zeek_confirms_direction() -> None:
+    b = _response_alert_bundle(conn_orig="10.10.10.10")
+    assert b.alert.direction_basis == "zeek_conn_orig_h" and str(b.alert.attacker_ip) == "10.10.10.10"
+
+
+def test_direction_conflict_fails_closed() -> None:
+    o = good()
+    o["evidence"] = []
+    b = _response_alert_bundle(conn_orig="10.10.10.20")  # Zeek says victim originated: conflict
+    assert b.alert.direction_basis == "unresolved"
+    r = run(o, b)
+    assert r.triage is not None and r.triage.recommended_response.action == "none"
+    assert any("chưa xác định" in m for m in r.triage.missing_information)
+
+
+@pytest.mark.parametrize("ip", ["10.10.10.20", "10.10.10.30", "10.10.1.2", "10.10.1.30", "10.10.1.1", "8.8.8.8"])
+def test_protected_assets_never_block_targets(ip: str) -> None:
+    from soar.common.safety import block_target_violation
+
+    s = settings().model_copy(update={"protected_assets": ["10.10.10.30"]})
+    assert block_target_violation(ip, s) is not None
+    assert block_target_violation("10.10.10.10", s) is None

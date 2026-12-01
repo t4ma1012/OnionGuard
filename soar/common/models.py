@@ -66,6 +66,14 @@ class NormalizedAlert(StrictModel):
     raw_excerpt: str = Field(default="", max_length=4096)
     community_id: str | None = None
     flow_id: str | None = None
+    # Attack direction is NOT always src->dst (e.g. "... response" rules fire on the server's reply).
+    # Fail-closed default: unresolved -> no containment can be proposed.
+    attacker_ip: IPvAnyAddress | None = None
+    victim_ip: IPvAnyAddress | None = None
+    victim_port: int | None = Field(default=None, ge=0, le=65535)
+    direction_basis: Literal[
+        "zeek_conn_orig_h", "signature_response_rule", "port_direction", "alert_src_assumed", "unresolved"
+    ] = "unresolved"
 
 
 # ---------------------------------------------------------------------------

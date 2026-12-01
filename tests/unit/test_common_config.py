@@ -28,7 +28,7 @@ def test_load_sample_settings_yaml(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.ssh_key_path == "/etc/soar/keys/soar_reader"
     assert settings.eve_glob == "eve-*.json"
     assert settings.zeek_dir == "/nsm/zeek/logs/current"
-    assert settings.late_window_seconds == 120
+    assert settings.late_window_seconds == 600
     assert settings.bundle_max_bytes == 262144
     assert settings.evidence_max_items_per_type == 50
     assert settings.lab_cidr == "10.10.10.0/24"
