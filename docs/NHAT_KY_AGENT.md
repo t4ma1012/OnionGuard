@@ -99,3 +99,4 @@
 | 12-02 02:44 | claude | cd /tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-m-ng-m-y-t-nh-n-ng-cao-----n-LT/00d38493-7bd8-4587-b7cd-9fb8086b… |  |
 | 12-02 02:44 | claude | sửa scripts/deploy_vm5.md |  |
 | 12-02 02:47 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && sed -i 's/^- `uv venv --seed.*//' scripts/de… |  |
+| 12-02 02:48 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && for v in .venv .venv310; do $v/bin/mypy --st… |  |
