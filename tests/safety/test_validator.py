@@ -271,3 +271,15 @@ def test_protected_assets_never_block_targets(ip: str) -> None:
     s = settings().model_copy(update={"protected_assets": ["10.10.10.30"]})
     assert block_target_violation(ip, s) is not None
     assert block_target_violation("10.10.10.10", s) is None
+
+
+def test_shipped_settings_protect_all_verified_assets() -> None:
+    """Review T7 #9: check the real config/settings.yaml, not a hand-patched copy."""
+    from soar.common.config import load_settings
+    from soar.common.safety import block_target_violation
+
+    s = load_settings("config/settings.yaml")
+    for ip in ["10.10.10.20", "10.10.10.30", "10.10.1.2", "10.10.1.30", "10.10.1.1"]:
+        assert ip in {str(p) for p in s.protected_assets}
+        assert block_target_violation(ip, s) is not None
+    assert block_target_violation("10.10.10.10", s) is None
