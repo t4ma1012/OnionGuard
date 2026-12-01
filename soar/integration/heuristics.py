@@ -7,12 +7,13 @@ import math
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
+from soar.common.compat import UTC
 from soar.common.crypto import canonical_json
 from soar.common.db import connect, transaction
 from soar.common.models import NormalizedAlert, OriginalRef

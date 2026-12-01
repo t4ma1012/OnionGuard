@@ -6,7 +6,7 @@ import asyncio
 import json
 import os
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from ipaddress import IPv4Address
 from pathlib import Path
 
@@ -14,6 +14,7 @@ from fixtures.build import append_lines, build_lab_verified_tree, rotate_zeek
 from soar.ai.fallback_rules import rule_based_triage
 from soar.ai.validator import validate_triage
 from soar.common.audit import AuditLog, verify_chain
+from soar.common.compat import UTC
 from soar.common.config import InventoryHost, Settings, load_settings
 from soar.common.models import EvidenceBundle
 from soar.integration.adapter_a_file import FileEveZeekAdapter

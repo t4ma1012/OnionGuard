@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from ipaddress import IPv4Address
 
 import pytest
 from pydantic import ValidationError
 
+from soar.common.compat import UTC
 from soar.common.models import (
     ActionParamsSchema,
     ActionRecord,
@@ -218,3 +219,20 @@ def test_action_record_rejects_block_src_eq_lab_ip() -> None:
     with pytest.raises(ValidationError):
         ActionRecord(action_id="A1", target_host_id="VIC", management_ip="10.10.1.20", lab_ip="10.10.10.20",
                      block_src_ip="10.10.10.20", evidence_bundle_id="ev-bundle-x")
+
+
+def test_fromisoformat_accepts_formats_python_310_rejects() -> None:
+    """Suricata uses '+0000', Zeek/others 'Z'; Python 3.10's datetime.fromisoformat rejects both."""
+    from soar.common.compat import UTC, fromisoformat
+
+    expected = [
+        ("2026-12-01T10:00:05+0000", 0),
+        ("2026-12-01T10:00:05Z", 0),
+        ("2026-12-01T10:00:05.123+00:00", 123000),
+        ("2026-12-01T10:00:05.1234567Z", 123456),
+        ("2026-12-01T17:00:05.5+0700", 500000),
+    ]
+    for text, micro in expected:
+        dt = fromisoformat(text)
+        assert dt.microsecond == micro and dt.utcoffset() is not None
+        assert dt.astimezone(UTC).hour == 10

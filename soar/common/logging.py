@@ -51,7 +51,9 @@ def _redact_secrets(
 
 def setup_logging(level: str = "INFO") -> None:
     """Configure structlog JSON logging with automatic redaction of secret fields."""
-    numeric_level = logging.getLevelNamesMapping().get(level.upper(), logging.INFO)
+    numeric_level = logging.getLevelName(level.upper())
+    if not isinstance(numeric_level, int):  # getLevelName returns a str for unknown names
+        numeric_level = logging.INFO
     structlog.configure(
         processors=[
             structlog.contextvars.merge_contextvars,

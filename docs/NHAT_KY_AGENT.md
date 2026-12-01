@@ -77,3 +77,25 @@
 | 12-02 02:17 | Gemini:agy | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && S=/tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-… |  |
 | 12-02 02:18 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && cat > docs/GIAI_THICH/2026-12-02-cap-nhat-th… |  |
 | 12-02 02:29 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' def edit(p,a,b): s=open(p)… |  |
+| 12-02 02:30 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' p='docs/CAU_HOI.md'; s=ope… |  |
+| 12-02 02:30 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && uv python install 3.10 2>&1 / tail -3; uv py… |  |
+| 12-02 02:30 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && cat > soar/common/compat.py <<'EOF' """Pytho… |  |
+| 12-02 02:31 | claude | tạo requirements.txt |  |
+| 12-02 02:31 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && uv venv --seed -p 3.10 .venv310 && .venv310/… |  |
+| 12-02 02:31 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && sed -i 's/requires-python = ">=3.11"/require… |  |
+| 12-02 02:34 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv310/bin/python -m pip install -q --no-i… |  |
+| 12-02 02:34 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv310/bin/python -m pytest -q 2>&1 / grep… |  |
+| 12-02 02:34 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv310/bin/python -m pytest -q tests/unit/… |  |
+| 12-02 02:35 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' p='soar/common/compat.py';… |  |
+| 12-02 02:37 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv310/bin/python -m pytest -q -x tests/un… |  |
+| 12-02 02:37 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && cat >> soar/common/compat.py <<'EOF' _ISO_TA… |  |
+| 12-02 02:38 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && sed -i 's/^from soar.common.compat import UT… |  |
+| 12-02 02:41 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && sed -i '303s/except TimeoutError:/except asy… |  |
+| 12-02 02:41 | claude | tạo soar/cli_readonly.py |  |
+| 12-02 02:42 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && cat > tests/unit/test_cli_readonly.py <<'EOF… |  |
+| 12-02 02:43 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv310/bin/python -m pip download -q -d wh… |  |
+| 12-02 02:43 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && S=/tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-… |  |
+| 12-02 02:43 | claude | tạo scripts/deploy_vm5.md |  |
+| 12-02 02:44 | claude | cd /tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-m-ng-m-y-t-nh-n-ng-cao-----n-LT/00d38493-7bd8-4587-b7cd-9fb8086b… |  |
+| 12-02 02:44 | claude | sửa scripts/deploy_vm5.md |  |
+| 12-02 02:47 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && sed -i 's/^- `uv venv --seed.*//' scripts/de… |  |

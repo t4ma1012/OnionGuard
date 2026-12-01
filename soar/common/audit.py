@@ -5,10 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from soar.common.compat import UTC
 from soar.common.crypto import canonical_json, hmac_sha256_hex, hmac_verify, load_hmac_key, sha256_hex
 
 _GENESIS_HASH = "0" * 64

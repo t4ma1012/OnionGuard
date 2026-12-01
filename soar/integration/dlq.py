@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import os
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import structlog
 
 from soar.ai.redact import redact_text
+from soar.common.compat import UTC
 from soar.common.crypto import canonical_json
 
 _LOGGER = structlog.get_logger(__name__)

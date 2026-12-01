@@ -10,3 +10,5 @@ data/
 *.npz
 *.pt
 *.ckpt
+wheels/
+.venv310/

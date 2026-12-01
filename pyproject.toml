@@ -1,8 +1,8 @@
 [project]
 name = "soar"
 version = "0.1.0"
-requires-python = ">=3.11"
-dependencies = ["pydantic>=2", "pyyaml", "structlog", "asyncssh", "httpx"]
+requires-python = ">=3.10"
+dependencies = ["pydantic>=2", "pyyaml", "structlog", "asyncssh", "httpx", "typing_extensions"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -11,9 +11,10 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 120
+target-version = "py310"
 
 [tool.mypy]
-python_version = "3.14"
+python_version = "3.10"
 ignore_missing_imports = true
 
 [tool.ruff.lint]

@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import structlog
 
 from soar.common.audit import AuditLog
+from soar.common.compat import UTC
 from soar.common.crypto import canonical_json
 from soar.common.db import connect, transaction
 from soar.common.models import EvidenceBundle, NormalizedAlert
@@ -299,7 +300,7 @@ class IntegrationService:
                 try:
                     await asyncio.wait_for(stop_event.wait(), timeout=wait_seconds)
                     break
-                except TimeoutError:
+                except asyncio.TimeoutError:  # builtin TimeoutError only aliases it from 3.11
                     continue
             else:
                 await asyncio.sleep(wait_seconds)

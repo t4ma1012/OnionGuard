@@ -6,9 +6,10 @@ import sqlite3
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
+from soar.common.compat import UTC, fromisoformat
 from soar.common.crypto import canonical_json, sha256_hex
 from soar.common.db import connect, transaction
 
@@ -31,7 +32,7 @@ def _normalize_event_time(event_time: datetime | str | float | int) -> str:
     if isinstance(event_time, str):
         text = event_time.strip()
         try:
-            dt = datetime.fromisoformat(text)
+            dt = fromisoformat(text)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=UTC)
             return dt.astimezone(UTC).isoformat()

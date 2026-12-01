@@ -2,7 +2,7 @@
 
 | # | Quyết định | Lý do |
 |---|---|---|
-| D1 | Python 3.14 (máy chỉ có 3.14) thay vì 3.11 | BP cho phép đổi kèm ghi chú; code không dùng tính năng riêng của 3.14, `requires-python>=3.11`. |
+| D1 | Runtime VM5 = Python 3.10 (Ubuntu 22.04, không Internet): `requires-python>=3.10`, test trên 3.10 và 3.14; thay UTC/StrEnum/Self bằng `soar/common/compat.py` + `typing_extensions` | VM5 không cài được 3.11. |
 | D2 | Adapter A đọc EVE theo glob `eve-*.json` (không phải `eve.json`) | Đã xác minh trên lab thật (BP Phase 2), ghi đè đoán của spec §6.1b. |
 | D3 | LLM client gọi HTTP bằng httpx, không dùng SDK | Giảm phụ thuộc; dễ fake trong test. |
 | D4 | Phase 0/2/3 trước, Phase 4–8 chưa làm | Người dùng yêu cầu dừng sau Phase 3. |

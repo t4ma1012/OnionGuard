@@ -1,0 +1,8 @@
+# Runtime của Phase 0-3 (VM5: Ubuntu 22.04, Python 3.10, không Internet).
+# Chưa gồm chromadb/RAG (Phase 4) và python-telegram-bot (Phase 5).
+pydantic>=2
+pyyaml
+structlog
+asyncssh
+httpx
+typing_extensions

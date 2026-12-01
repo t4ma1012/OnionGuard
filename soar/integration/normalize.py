@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from soar.ai.redact import redact_text
+from soar.common.compat import UTC, fromisoformat
 from soar.common.config import Settings
 from soar.common.crypto import canonical_json
 from soar.common.models import NormalizedAlert, OriginalRef
@@ -45,7 +46,7 @@ def _parse_port(value: Any) -> int | None:
 def _parse_iso_utc(raw_ts: Any) -> datetime:
     if not isinstance(raw_ts, str) or not raw_ts.strip():
         raise ValueError(f"Invalid ISO8601 timestamp: {raw_ts!r}")
-    dt = datetime.fromisoformat(raw_ts.strip())
+    dt = fromisoformat(raw_ts.strip())
     if dt.tzinfo is None or dt.utcoffset() is None:
         dt = dt.replace(tzinfo=UTC)
     return dt.astimezone(UTC)

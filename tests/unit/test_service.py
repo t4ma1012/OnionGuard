@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from fixtures.build import build_so_tree
 from soar.common.audit import AuditLog, verify_chain
+from soar.common.compat import UTC
 from soar.common.config import Settings
 from soar.common.models import EvidenceBundle, NormalizedAlert, OriginalRef
 from soar.integration.adapter_a_file import FileEveZeekAdapter

@@ -14,3 +14,5 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | Endpoint, index pattern và cơ chế xác thực Elasticsearch nội bộ trên SO (Adapter B) | `soar/integration/adapter_b_es.py` | Kiểm tra cấu hình Elasticsearch / Elastic Agent trên SO | Chưa xác minh |
 | Endpoint REST, OAuth2 token URL và scope của Connect API trên SO Pro (Adapter C) | `soar/integration/adapter_c_connect.py` | Tài liệu Connect API bản Pro khi có license | Chưa xác minh |
 | Model ID cuối cùng cho Anthropic / OpenAI-compatible LLM (`llm_model` mặc định `claude-sonnet-4-20250514`) | `soar/ai/llm/anthropic.py`, `soar/common/config.py`, `config/settings.yaml` | Chốt model ID theo tài khoản API & thử nghiệm trên VM5 có NIC-EGRESS | Chưa xác minh |
+| VM5 có `python3.10-venv` (ensurepip) không | `scripts/deploy_vm5.md` bước 3.2 | `python3 -m venv /tmp/t && echo ok` trên VM5 (có đường dự phòng bằng `PYTHONPATH` + wheel pip) |
+| Tài khoản SSH `<USER>` trên VM5 và IP của host Windows trên VMnet10 | `scripts/deploy_vm5.md`, `config/settings.yaml` (protected_assets) | `whoami` trên VM5; `ipconfig` trên host |

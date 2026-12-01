@@ -11,13 +11,14 @@ import sqlite3
 import zlib
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeVar
 
 import asyncssh
 
 from soar.common.audit import AuditLog
+from soar.common.compat import UTC
 from soar.common.config import Settings
 from soar.common.crypto import canonical_json, sha256_hex
 from soar.common.db import transaction

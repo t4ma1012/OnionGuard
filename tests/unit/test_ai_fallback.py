@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from ipaddress import IPv4Address
 from pathlib import Path
 
@@ -11,6 +11,7 @@ from soar.ai.fallback_rules import rule_based_triage
 from soar.ai.targets import is_lab_ip, is_mgmt_ip, resolve_target
 from soar.ai.validator import validate_triage
 from soar.common.audit import AuditLog
+from soar.common.compat import UTC
 from soar.common.config import InventoryHost, Settings
 from soar.common.models import (
     Correlation,

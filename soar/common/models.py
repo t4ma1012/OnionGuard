@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import ipaddress
-from datetime import UTC, datetime
-from enum import StrEnum
-from typing import Annotated, Any, Literal, Self
+from datetime import datetime
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from pydantic import (
@@ -17,6 +16,9 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from typing_extensions import Self
+
+from soar.common.compat import UTC, StrEnum
 
 
 def _ensure_utc(value: datetime) -> datetime:

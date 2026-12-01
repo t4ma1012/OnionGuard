@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from ipaddress import IPv4Address
 from pathlib import Path
 
 import pytest
 
+from soar.common.compat import UTC
 from soar.common.crypto import sha256_hex
 from soar.integration.checkpoint import CheckpointStore
 from soar.integration.dedup import DedupStore, dedup_key

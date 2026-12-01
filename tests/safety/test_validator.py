@@ -2,12 +2,13 @@
 
 import copy
 import json
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 import pytest
 
 from soar.ai.validator import validate_triage
+from soar.common.compat import UTC
 from soar.common.config import InventoryHost, Settings
 from soar.common.models import (
     Correlation,

@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from soar.common.compat import UTC
 from soar.common.crypto import canonical_json
 from soar.common.db import connect, transaction
 

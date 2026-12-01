@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 import structlog
 
+from soar.common.compat import UTC
 from soar.common.crypto import (
     canonical_json,
     hmac_sha256_hex,

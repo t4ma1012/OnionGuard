@@ -5,7 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from ipaddress import IPv4Address
 from pathlib import Path
 from typing import Literal
@@ -14,6 +14,7 @@ import pytest
 
 from fixtures.build import append_lines, build_so_tree, rotate_eve
 from soar.common.audit import AuditLog, verify_chain
+from soar.common.compat import UTC
 from soar.common.config import Settings
 from soar.integration.adapter_a_file import FileEveZeekAdapter
 from soar.integration.checkpoint import CheckpointStore

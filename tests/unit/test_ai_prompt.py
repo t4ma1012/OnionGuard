@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 
 from soar.ai.prompt import SYSTEM_PROMPT, build_prompt, build_repair_prompt
+from soar.common.compat import UTC
 from soar.common.config import Settings
 from soar.common.models import (
     Correlation,

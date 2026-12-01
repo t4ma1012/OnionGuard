@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import base64
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from fixtures.build import build_so_tree
 from soar.common.audit import AuditLog
+from soar.common.compat import UTC
 from soar.common.config import Settings
 from soar.common.crypto import canonical_json, sha256_hex
 from soar.common.models import Integrity, NormalizedAlert, OriginalRef

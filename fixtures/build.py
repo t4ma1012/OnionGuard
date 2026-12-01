@@ -6,9 +6,11 @@ import gzip
 import json
 import os
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
+
+from soar.common.compat import UTC
 
 
 def _ensure_utc(dt: datetime | None) -> datetime:
