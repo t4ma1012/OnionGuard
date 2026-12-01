@@ -22,6 +22,9 @@ _ENV_OVERRIDABLE_FIELDS: tuple[str, ...] = (
     "audit_path",
     "dlq_path",
     "late_window_seconds",
+    "evidence_before_seconds",
+    "evidence_after_seconds",
+    "pcap_max_bytes",
     "bundle_max_bytes",
     "evidence_max_items_per_type",
     "lab_cidr",
@@ -70,6 +73,9 @@ class Settings(BaseModel):
     transport_retry_max_seconds: float = Field(default=10.0, ge=0.0)
     bundle_max_bytes: int = Field(default=262144, gt=0)
     evidence_max_items_per_type: int = Field(default=50, gt=0)
+    evidence_before_seconds: int = Field(default=300, ge=0)
+    evidence_after_seconds: int = Field(default=60, ge=0)
+    pcap_max_bytes: int = Field(default=2048, gt=0)
     inventory: list[InventoryHost] = Field(default_factory=list)
     lab_cidr: str = "10.10.10.0/24"
     mgmt_cidr: str = "10.10.1.0/24"

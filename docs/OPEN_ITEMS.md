@@ -11,3 +11,5 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | Model embedding | (Phase 4) | — |
 | Định dạng Zeek trên SO (JSON với `ts` ISO8601 hay TSV) | `soar/integration/normalize.py` | Xem trực tiếp 1 dòng `/nsm/zeek/logs/current/conn.log` trên SO |
 | Đọc nốt phần cuối file Zeek đã xoay trong thư mục ngày | `soar/integration/adapter_a_file.py` | Kiểm tra cấu trúc `/nsm/zeek/logs/YYYY-MM-DD/` trên SO |
+| Endpoint, index pattern và cơ chế xác thực Elasticsearch nội bộ trên SO (Adapter B) | `soar/integration/adapter_b_es.py` | Kiểm tra cấu hình Elasticsearch / Elastic Agent trên SO |
+| Endpoint REST, OAuth2 token URL và scope của Connect API trên SO Pro (Adapter C) | `soar/integration/adapter_c_connect.py` | Tài liệu Connect API bản Pro khi có license |

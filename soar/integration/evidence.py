@@ -1,0 +1,523 @@
+"""Evidence Bundle builder, correlation, size capping, and integrity verification (§6.4, §6.5)."""
+
+from __future__ import annotations
+
+import base64
+import hmac
+import posixpath
+import sqlite3
+from datetime import timedelta
+from typing import Any, Literal
+from uuid import uuid4
+
+from soar.common.config import Settings
+from soar.common.crypto import canonical_json, hmac_sha256_hex, hmac_verify, sha256_hex
+from soar.common.models import (
+    Correlation,
+    EvidenceBundle,
+    EvidenceItem,
+    Integrity,
+    NormalizedAlert,
+    Provenance,
+)
+from soar.integration.pcap import PcapProvider, PcapResult, flow_key
+from soar.integration.zeek_store import ZeekStore
+
+_CONN_SUMMARY_LIMIT = 10_000
+_DUMMY_DIGEST = "0" * 64
+_HTTP_PORTS = frozenset({80, 443, 8080})
+
+
+def _is_s0_heuristic(alert: NormalizedAlert) -> bool:
+    if alert.original_ref.sid_or_uid.startswith("heuristic:conn_s0:"):
+        return True
+    if "conn_s0" in alert.raw_excerpt:
+        return True
+    return "(S0)" in alert.signature
+
+
+def _sanitize_ftp_record(rec: dict[str, Any]) -> dict[str, Any]:
+    cleaned = dict(rec)
+    cleaned.pop("password", None)
+    return cleaned
+
+
+def _bundle_canonical_payload(bundle: EvidenceBundle) -> str:
+    raw = bundle.model_dump(mode="json", exclude={"integrity"})
+    return canonical_json(raw)
+
+
+def _bundle_serialized_bytes(bundle: EvidenceBundle) -> int:
+    dummy = bundle.model_copy(
+        update={"integrity": Integrity(sha256_bundle=_DUMMY_DIGEST, hmac_sha256=_DUMMY_DIGEST)}
+    )
+    return len(canonical_json(dummy.model_dump(mode="json")).encode("utf-8"))
+
+
+def verify_bundle(bundle: EvidenceBundle, key: bytes) -> bool:
+    """Verify both SHA-256 integrity hash and HMAC-SHA256 authenticity tag in constant time."""
+    if bundle.integrity is None or not key:
+        return False
+    payload = _bundle_canonical_payload(bundle)
+    expected_sha = sha256_hex(payload)
+    sha_ok = hmac.compare_digest(expected_sha, bundle.integrity.sha256_bundle.lower())
+    hmac_ok = hmac_verify(key, payload, bundle.integrity.hmac_sha256)
+    return sha_ok and hmac_ok
+
+
+class EvidenceBuilder:
+    """Collects bounded, provenance-tagged, correlated, HMAC-signed EvidenceBundles (§6.4)."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        zeek_store: ZeekStore,
+        pcap_provider: PcapProvider,
+        hmac_key: bytes,
+    ) -> None:
+        if not hmac_key:
+            raise ValueError("hmac_key must not be empty")
+        self._settings = settings
+        self._zeek_store = zeek_store
+        self._pcap_provider = pcap_provider
+        self._hmac_key = hmac_key
+
+    def _zeek_path(self, log_name: str) -> str:
+        return posixpath.join(self._settings.zeek_dir.rstrip("/") or "/", log_name)
+
+    def _build_suricata_item(self, item_id: str, alert: NormalizedAlert) -> EvidenceItem:
+        return EvidenceItem(
+            item_id=item_id,
+            type="suricata_alert",
+            data={
+                "signature": alert.signature,
+                "sid": alert.original_ref.sid_or_uid,
+                "severity_raw": alert.severity_raw,
+                "event_time": alert.event_time.isoformat(),
+                "src_ip": str(alert.src_ip),
+                "dst_ip": str(alert.dst_ip),
+                "src_port": alert.src_port,
+                "dst_port": alert.dst_port,
+                "protocol": alert.protocol,
+                "flow_id": alert.flow_id,
+                "community_id": alert.community_id,
+                "raw_excerpt": alert.raw_excerpt,
+            },
+            available=True,
+            provenance=Provenance(
+                source="suricata",
+                path=alert.original_ref.index_or_file,
+                adapter="A",
+            ),
+        )
+
+    def _build_pcap_item(
+        self,
+        item_id: str,
+        alert: NormalizedAlert,
+        pcap_res: PcapResult,
+    ) -> EvidenceItem:
+        prov = Provenance(source="suricata_pcap", path=alert.pcap_ref, adapter="A")
+        max_bytes = self._settings.pcap_max_bytes
+        raw = pcap_res.data or b""
+        sliced = raw[:max_bytes]
+        size_capped = len(raw) > max_bytes
+
+        if pcap_res.status == "missing":
+            return EvidenceItem(
+                item_id=item_id,
+                type="pcap_excerpt",
+                available=False,
+                reason=pcap_res.reason or "no_pcap",
+                provenance=prov,
+            )
+
+        if pcap_res.status == "ambiguous":
+            note = pcap_res.reason or f"ambiguous flow match: {len(pcap_res.candidates)} candidates"
+            return EvidenceItem(
+                item_id=item_id,
+                type="pcap_excerpt",
+                data=list(pcap_res.candidates),
+                data_b64=None,
+                bytes_included=0,
+                ambiguous=True,
+                available=True,
+                reason=pcap_res.reason,
+                note=note,
+                provenance=prov,
+            )
+
+        b64 = base64.b64encode(sliced).decode("ascii") if sliced else ""
+        if pcap_res.status == "partial":
+            pkt_desc = (
+                f"partial flow: {pcap_res.packets} packets captured"
+                if pcap_res.packets is not None
+                else "partial flow: incomplete packets"
+            )
+            if pcap_res.reason:
+                pkt_desc = f"{pkt_desc} ({pcap_res.reason})"
+            if size_capped:
+                pkt_desc = f"{pkt_desc}; truncated to {max_bytes} bytes"
+            return EvidenceItem(
+                item_id=item_id,
+                type="pcap_excerpt",
+                data_b64=b64,
+                bytes_included=len(sliced),
+                partial=True,
+                truncated=size_capped,
+                available=True,
+                reason=pcap_res.reason,
+                note=pkt_desc,
+                provenance=prov,
+            )
+
+        if pcap_res.status == "truncated" or size_capped:
+            note = pcap_res.reason or f"truncated to {len(sliced)} bytes (pcap_max_bytes={max_bytes})"
+            return EvidenceItem(
+                item_id=item_id,
+                type="pcap_excerpt",
+                data_b64=b64,
+                bytes_included=len(sliced),
+                truncated=True,
+                available=True,
+                reason=pcap_res.reason,
+                note=note,
+                provenance=prov,
+            )
+
+        return EvidenceItem(
+            item_id=item_id,
+            type="pcap_excerpt",
+            data_b64=b64,
+            bytes_included=len(sliced),
+            truncated=False,
+            available=True,
+            reason=None,
+            note=pcap_res.reason,
+            provenance=prov,
+        )
+
+    def _has_community_id_conflict(
+        self,
+        alert: NormalizedAlert,
+        in_memory_zeek_rows: list[dict[str, Any]],
+    ) -> bool:
+        if not alert.community_id:
+            return False
+
+        src = str(alert.src_ip)
+        dst = str(alert.dst_ip)
+        dport = alert.dst_port
+
+        def _tuple_differs(orig_h: Any, resp_h: Any, resp_p: Any) -> bool:
+            if orig_h is not None and str(orig_h) != src:
+                return True
+            if resp_h is not None and str(resp_h) != dst:
+                return True
+            if dport is not None and resp_p is not None and int(resp_p) != dport:
+                return True
+            return False
+
+        conn = getattr(self._zeek_store, "_conn", None)
+        if isinstance(conn, sqlite3.Connection):
+            rows = conn.execute(
+                "SELECT orig_h, resp_h, resp_p FROM zeek_records WHERE community_id = ?",
+                (alert.community_id,),
+            ).fetchall()
+            for row in rows:
+                if _tuple_differs(row["orig_h"], row["resp_h"], row["resp_p"]):
+                    return True
+
+        for rec in in_memory_zeek_rows:
+            if rec.get("community_id") == alert.community_id and _tuple_differs(
+                rec.get("id.orig_h"),
+                rec.get("id.resp_h"),
+                rec.get("id.resp_p"),
+            ):
+                return True
+
+        return False
+
+    def _apply_size_cap(self, bundle: EvidenceBundle) -> None:
+        max_bytes = self._settings.bundle_max_bytes
+        while _bundle_serialized_bytes(bundle) > max_bytes:
+            list_candidates = [
+                item
+                for item in bundle.evidence_items
+                if isinstance(item.data, list) and len(item.data) > 0
+            ]
+            if list_candidates:
+                largest = max(
+                    list_candidates,
+                    key=lambda it: len(canonical_json(it.data).encode("utf-8")),
+                )
+                assert isinstance(largest.data, list)
+                new_len = len(largest.data) // 2
+                largest.data = largest.data[:new_len]
+                largest.truncated = True
+                largest.note = "size_cap"
+                continue
+
+            b64_candidates = [
+                item
+                for item in bundle.evidence_items
+                if item.data_b64 is not None and len(item.data_b64) > 0
+            ]
+            if b64_candidates:
+                largest_b64 = max(b64_candidates, key=lambda it: len(it.data_b64 or ""))
+                raw = base64.b64decode(largest_b64.data_b64 or "")
+                trimmed = raw[: len(raw) // 2]
+                largest_b64.data_b64 = base64.b64encode(trimmed).decode("ascii") if trimmed else ""
+                largest_b64.bytes_included = len(trimmed)
+                largest_b64.truncated = True
+                largest_b64.note = "size_cap"
+                continue
+
+            excerpt_candidates = [
+                item
+                for item in bundle.evidence_items
+                if isinstance(item.data, dict)
+                and isinstance(item.data.get("raw_excerpt"), str)
+                and len(item.data["raw_excerpt"]) > 0
+            ]
+            if excerpt_candidates:
+                largest_ex = max(
+                    excerpt_candidates,
+                    key=lambda it: len(str((it.data or {}).get("raw_excerpt", ""))),
+                )
+                assert isinstance(largest_ex.data, dict)
+                excerpt = largest_ex.data["raw_excerpt"]
+                largest_ex.data["raw_excerpt"] = excerpt[: len(excerpt) // 2]
+                largest_ex.truncated = True
+                largest_ex.note = "size_cap"
+                continue
+
+            break
+
+    async def build(self, alert: NormalizedAlert) -> EvidenceBundle:
+        """Collect evidence around *alert*, compute correlation, enforce size cap, and sign."""
+        bundle_id = f"ev-bundle-{uuid4()}"
+        t_from = alert.event_time - timedelta(seconds=self._settings.evidence_before_seconds)
+        t_to = alert.event_time + timedelta(seconds=self._settings.evidence_after_seconds)
+        src_ip = str(alert.src_ip)
+        dst_ip = str(alert.dst_ip)
+        max_items = self._settings.evidence_max_items_per_type
+
+        items: list[EvidenceItem] = []
+        zeek_rows_seen: list[dict[str, Any]] = []
+
+        def next_id() -> str:
+            return f"{bundle_id}#item{len(items)}"
+
+        if alert.source == "suricata":
+            items.append(self._build_suricata_item(next_id(), alert))
+
+        # Zeek connection summary (always included)
+        conn_rows, conn_total = self._zeek_store.query(
+            "conn",
+            orig_h=src_ip,
+            resp_h=dst_ip,
+            resp_p=alert.dst_port,
+            t_from=t_from,
+            t_to=t_to,
+            limit=_CONN_SUMMARY_LIMIT,
+        )
+        zeek_rows_seen.extend(conn_rows)
+        conn_prov = Provenance(source="zeek", path=self._zeek_path("conn.log"), adapter="A")
+        if conn_total == 0:
+            items.append(
+                EvidenceItem(
+                    item_id=next_id(),
+                    type="zeek_conn_summary",
+                    data={
+                        "orig_h": src_ip,
+                        "resp_h": dst_ip,
+                        "resp_p": alert.dst_port,
+                        "sessions": 0,
+                        "conn_states": {},
+                    },
+                    count_total=0,
+                    truncated=False,
+                    available=False,
+                    reason="no_records_in_window",
+                    provenance=conn_prov,
+                )
+            )
+        else:
+            conn_states: dict[str, int] = {}
+            for row in conn_rows:
+                state = str(row.get("conn_state") or "UNKNOWN")
+                conn_states[state] = conn_states.get(state, 0) + 1
+            items.append(
+                EvidenceItem(
+                    item_id=next_id(),
+                    type="zeek_conn_summary",
+                    data={
+                        "orig_h": src_ip,
+                        "resp_h": dst_ip,
+                        "resp_p": alert.dst_port,
+                        "sessions": conn_total,
+                        "conn_states": conn_states,
+                    },
+                    count_total=conn_total,
+                    truncated=conn_total > len(conn_rows),
+                    available=True,
+                    provenance=conn_prov,
+                )
+            )
+
+        # Port-specific detailed Zeek log item
+        if alert.dst_port == 21:
+            ftp_rows, ftp_total = self._zeek_store.query(
+                "ftp",
+                orig_h=src_ip,
+                resp_h=dst_ip,
+                resp_p=21,
+                t_from=t_from,
+                t_to=t_to,
+                limit=max_items,
+            )
+            zeek_rows_seen.extend(ftp_rows)
+            clean_ftp = [_sanitize_ftp_record(r) for r in ftp_rows]
+            ftp_prov = Provenance(source="zeek", path=self._zeek_path("ftp.log"), adapter="A")
+            if ftp_total == 0:
+                items.append(
+                    EvidenceItem(
+                        item_id=next_id(),
+                        type="zeek_ftp_log",
+                        data=[],
+                        count_total=0,
+                        truncated=False,
+                        available=False,
+                        reason="no_records_in_window",
+                        provenance=ftp_prov,
+                    )
+                )
+            else:
+                items.append(
+                    EvidenceItem(
+                        item_id=next_id(),
+                        type="zeek_ftp_log",
+                        data=clean_ftp,
+                        count_total=ftp_total,
+                        truncated=ftp_total > len(clean_ftp),
+                        available=True,
+                        provenance=ftp_prov,
+                    )
+                )
+        elif alert.dst_port in _HTTP_PORTS:
+            http_rows, http_total = self._zeek_store.query(
+                "http",
+                orig_h=src_ip,
+                resp_h=dst_ip,
+                resp_p=alert.dst_port,
+                t_from=t_from,
+                t_to=t_to,
+                limit=max_items,
+            )
+            zeek_rows_seen.extend(http_rows)
+            http_prov = Provenance(source="zeek", path=self._zeek_path("http.log"), adapter="A")
+            if http_total == 0:
+                items.append(
+                    EvidenceItem(
+                        item_id=next_id(),
+                        type="zeek_http_log",
+                        data=[],
+                        count_total=0,
+                        truncated=False,
+                        available=False,
+                        reason="no_records_in_window",
+                        provenance=http_prov,
+                    )
+                )
+            else:
+                items.append(
+                    EvidenceItem(
+                        item_id=next_id(),
+                        type="zeek_http_log",
+                        data=http_rows,
+                        count_total=http_total,
+                        truncated=http_total > len(http_rows),
+                        available=True,
+                        provenance=http_prov,
+                    )
+                )
+
+        # Sample S0 connection log records for UC05 conn_s0 heuristic alerts
+        if _is_s0_heuristic(alert):
+            s0_rows = [r for r in conn_rows if r.get("conn_state") == "S0"]
+            if not s0_rows:
+                items.append(
+                    EvidenceItem(
+                        item_id=next_id(),
+                        type="zeek_conn_log",
+                        data=[],
+                        count_total=0,
+                        truncated=False,
+                        available=False,
+                        reason="no_records_in_window",
+                        provenance=conn_prov,
+                    )
+                )
+            else:
+                sample_s0 = s0_rows[:max_items]
+                all_fetched_are_s0 = conn_total > len(conn_rows) and len(s0_rows) == len(conn_rows)
+                s0_total = conn_total if all_fetched_are_s0 else len(s0_rows)
+                items.append(
+                    EvidenceItem(
+                        item_id=next_id(),
+                        type="zeek_conn_log",
+                        data=sample_s0,
+                        count_total=s0_total,
+                        truncated=s0_total > len(sample_s0),
+                        available=True,
+                        provenance=conn_prov,
+                    )
+                )
+
+        # PCAP excerpt (always included per §6.5)
+        pcap_res = await self._pcap_provider.fetch(
+            flow_key(alert, self._settings.evidence_before_seconds)
+        )
+        pcap_item = self._build_pcap_item(next_id(), alert, pcap_res)
+        items.append(pcap_item)
+
+        # Cross-source correlation
+        level: Literal["corroborated", "partial", "conflicting"]
+        if self._has_community_id_conflict(alert, zeek_rows_seen):
+            level = "conflicting"
+        else:
+            sources: set[str] = set()
+            if alert.source == "suricata":
+                sources.add("suricata")
+            if any(it.provenance.source == "zeek" and it.available for it in items):
+                sources.add("zeek")
+            if pcap_item.available and not pcap_item.partial and not pcap_item.ambiguous:
+                sources.add("pcap")
+
+            level = "corroborated" if len(sources) >= 2 else "partial"
+            if level == "corroborated" and (pcap_item.partial or pcap_item.ambiguous):
+                level = "partial"
+
+        corr_key = f"{src_ip}+{dst_ip}+{alert.dst_port}+{t_from.isoformat()}..{t_to.isoformat()}"
+        correlation = Correlation(
+            level=level,
+            key=corr_key,
+            community_id=alert.community_id,
+        )
+
+        bundle = EvidenceBundle(
+            bundle_id=bundle_id,
+            alert=alert,
+            evidence_items=items,
+            correlation=correlation,
+            integrity=None,
+        )
+        self._apply_size_cap(bundle)
+
+        payload = _bundle_canonical_payload(bundle)
+        integrity = Integrity(
+            sha256_bundle=sha256_hex(payload),
+            hmac_sha256=hmac_sha256_hex(self._hmac_key, payload),
+        )
+        return bundle.model_copy(update={"integrity": integrity})

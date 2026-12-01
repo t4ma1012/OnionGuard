@@ -27,6 +27,9 @@ transport_retry_base_seconds: 1.0
 transport_retry_max_seconds: 10.0
 bundle_max_bytes: 262144
 evidence_max_items_per_type: 50
+evidence_before_seconds: 300
+evidence_after_seconds: 60
+pcap_max_bytes: 2048
 lab_cidr: "10.10.10.0/24"
 mgmt_cidr: "10.10.1.0/24"
 inventory:
