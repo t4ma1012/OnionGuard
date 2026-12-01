@@ -44,3 +44,6 @@
 | 12-02 00:56 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' p='tests/safety/test_triag… |  |
 | 12-02 00:56 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv/bin/ruff check soar tests --fix -q; .v… |  |
 | 12-02 00:57 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && sed -i '286s/key=lambda it: len(str((it.data… |  |
+| 12-02 00:57 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && sed -i 's#mypy --strict soar/common#mypy --s… |  |
+| 12-02 00:57 | Gemini:agy | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && S=/tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-… |  |
+| 12-02 01:01 | Gemini:agy | S=/tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-m-ng-m-y-t-nh-n-ng-cao-----n-LT/00d38493-7bd8-4587-b7cd-9fb8086b2… |  |
