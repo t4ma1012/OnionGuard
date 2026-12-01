@@ -29,6 +29,11 @@ _ENV_OVERRIDABLE_FIELDS: tuple[str, ...] = (
     "evidence_max_items_per_type",
     "lab_cidr",
     "mgmt_cidr",
+    "llm_provider",
+    "llm_model",
+    "llm_base_url",
+    "llm_timeout_seconds",
+    "llm_api_key_env",
 )
 
 
@@ -79,6 +84,12 @@ class Settings(BaseModel):
     inventory: list[InventoryHost] = Field(default_factory=list)
     lab_cidr: str = "10.10.10.0/24"
     mgmt_cidr: str = "10.10.1.0/24"
+    llm_provider: str = "anthropic"
+    # TODO(CONFIRM): model id cuối cùng
+    llm_model: str = "claude-sonnet-4-20250514"
+    llm_base_url: str | None = None
+    llm_timeout_seconds: float = Field(default=30.0, gt=0.0)
+    llm_api_key_env: str | None = None
 
     @field_validator("lab_cidr", "mgmt_cidr")
     @classmethod

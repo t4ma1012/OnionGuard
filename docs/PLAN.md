@@ -12,16 +12,16 @@ Quy ước chung cho mọi task (Gemini phải theo):
 - Không bịa sid/field/chỉ số: chỗ chưa chắc ghi `# TODO(CONFIRM): ...` và thêm vào `docs/OPEN_ITEMS.md`.
 
 ## Task
-- [ ] T0 [CLAUDE] Khung: chuyển spec vào docs/spec, venv, pyproject (ruff/mypy/pytest), Makefile, DECISIONS.md, OPEN_ITEMS.md.
-- [ ] T1 [GEMINI] Phase 0: `soar/common/{config,models,crypto,audit,db,logging}.py` + `tests/unit/test_common_*.py`.
+- [x] T0 [CLAUDE] Khung: chuyển spec vào docs/spec, venv, pyproject (ruff/mypy/pytest), Makefile, DECISIONS.md, OPEN_ITEMS.md.
+- [x] T1 [GEMINI] Phase 0: `soar/common/{config,models,crypto,audit,db,logging}.py` + `tests/unit/test_common_*.py`.
       Models đúng spec §6.3, §6.4, §7.2, §10.2, §10.3b. Audit JSONL hash chain + `python -m soar.common.audit verify <file>` + checkpoint HMAC. Test sửa/xóa/chèn dòng bị phát hiện.
       Kiểm tra: pytest tests/unit, mypy --strict soar/common.
-- [ ] T2 [GEMINI] Phase 2a: `soar/integration/{base,transport(local+ssh),checkpoint,dedup,normalize,dlq,zeek_store,heuristics,adapter_a_file}.py` + đọc EVE xoay vòng (`eve-*.json`, file mới nhất chưa nén = live, theo inode+offset) + Zeek current/*.log; fixtures UC02 (chỉ Zeek ftp 530, không Suricata), UC05 (conn S0), http.log có injection.
+- [x] T2 [GEMINI] Phase 2a: `soar/integration/{base,transport(local+ssh),checkpoint,dedup,normalize,dlq,zeek_store,heuristics,adapter_a_file}.py` + đọc EVE xoay vòng (`eve-*.json`, file mới nhất chưa nén = live, theo inode+offset) + Zeek current/*.log; fixtures UC02 (chỉ Zeek ftp 530, không Suricata), UC05 (conn S0), http.log có injection.
       Test: rotation, restart không trùng, không sót, late event, DLQ, UC02 tổng hợp detection từ Zeek (`source=zeek`).
-- [ ] T3 [GEMINI] Phase 2b: `soar/integration/{evidence,pcap,service,adapter_b_es,adapter_c_connect}.py`.
+- [x] T3 [GEMINI] Phase 2b: `soar/integration/{evidence,pcap,service,adapter_b_es,adapter_c_connect}.py`.
       Bundle §6.4 có provenance/count_total/truncated, size cap, correlation, PCAP 4 trường hợp §6.5, sha256 + HMAC, verify. Test: truncation, missing PCAP (TC10), HMAC verify/fail, ≥2 item.
-- [ ] T4a [GEMINI] Phase 3 phần ngoài: `soar/ai/{sanitize,prompt,redact,fallback_rules}.py`, `soar/ai/llm/{base,anthropic,openai_compat,fake}.py` (client thật chỉ gọi khi có env; test chỉ dùng Fake).
-- [ ] T4b [CLAUDE] Phase 3 lõi an toàn: `soar/ai/{validator,triage}.py` + tests safety (TC09-AI, TC10-AI, TC15, injection).
+- [x] T4a [GEMINI] Phase 3 phần ngoài: `soar/ai/{sanitize,prompt,redact,fallback_rules}.py`, `soar/ai/llm/{base,anthropic,openai_compat,fake}.py` (client thật chỉ gọi khi có env; test chỉ dùng Fake).
+- [x] T4b [CLAUDE] Phase 3 lõi an toàn: `soar/ai/{validator,triage}.py` + tests safety (TC09-AI, TC10-AI, TC15, injection).
       Validator schema + ngữ nghĩa (refs tồn tại, MITRE chỉ khi included+basis hợp lệ, IP copy từ alert/inventory, ép approval=true, calibrated=false, cờ PCAP → missing_information). Lỗi → 1 lần repair → `triage_failed` + audit.
       Test: TC15, TC09 (phần AI), injection fixture không đổi kết luận/không thêm action.
 - [ ] T5 [CLAUDE] Kiểm tra tổng, review cuối (Gemini), GIAI_THICH, báo kết quả.

@@ -36,3 +36,9 @@ inventory:
   - target_host_id: "VIC"
     management_ip: "10.10.1.20"
     lab_ip: "10.10.10.20"
+llm_provider: "anthropic"
+# TODO(CONFIRM): model id cuối cùng
+llm_model: "claude-sonnet-4-20250514"
+llm_base_url: null
+llm_timeout_seconds: 30.0
+llm_api_key_env: null

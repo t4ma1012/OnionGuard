@@ -283,7 +283,7 @@ class EvidenceBuilder:
             if excerpt_candidates:
                 largest_ex = max(
                     excerpt_candidates,
-                    key=lambda it: len(str((it.data or {}).get("raw_excerpt", ""))),
+                    key=lambda it: len(str(it.data["raw_excerpt"])) if isinstance(it.data, dict) else 0,
                 )
                 assert isinstance(largest_ex.data, dict)
                 excerpt = largest_ex.data["raw_excerpt"]

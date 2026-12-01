@@ -35,3 +35,12 @@
 | 12-02 00:44 | Gemini:agy | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && echo "$(date '+%Y-%m-%d %H:%M') / T2 Phase 2… |  |
 | 12-02 00:49 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && head -3 /tmp/claude-1000/-mnt-d-HK3-NT534-An… |  |
 | 12-02 00:49 | Gemini:agy | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && echo "$(date '+%Y-%m-%d %H:%M') / T3 Phase 2… |  |
+| 12-02 00:55 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && git status --short; .venv/bin/python -m pyte… |  |
+| 12-02 00:55 | claude | tạo soar/ai/triage.py |  |
+| 12-02 00:55 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' p='soar/ai/triage.py'; s=o… |  |
+| 12-02 00:56 | claude | tạo tests/safety/test_triage.py |  |
+| 12-02 00:56 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && grep -n "calls" soar/ai/llm/fake.py / head -… |  |
+| 12-02 00:56 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && PYTHONPATH=. .venv/bin/python /tmp/claude-10… |  |
+| 12-02 00:56 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' p='tests/safety/test_triag… |  |
+| 12-02 00:56 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv/bin/ruff check soar tests --fix -q; .v… |  |
+| 12-02 00:57 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && sed -i '286s/key=lambda it: len(str((it.data… |  |

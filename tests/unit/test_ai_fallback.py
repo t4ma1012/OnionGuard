@@ -1,0 +1,234 @@
+"""Unit tests for soar.ai.targets and soar.ai.fallback_rules."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from ipaddress import IPv4Address
+from pathlib import Path
+
+from fixtures.build import build_so_tree
+from soar.ai.fallback_rules import rule_based_triage
+from soar.ai.targets import is_lab_ip, is_mgmt_ip, resolve_target
+from soar.ai.validator import validate_triage
+from soar.common.audit import AuditLog
+from soar.common.config import InventoryHost, Settings
+from soar.common.models import (
+    Correlation,
+    EvidenceBundle,
+    EvidenceItem,
+    NormalizedAlert,
+    OriginalRef,
+    Provenance,
+)
+from soar.integration.adapter_a_file import FileEveZeekAdapter
+from soar.integration.checkpoint import CheckpointStore
+from soar.integration.dedup import DedupStore
+from soar.integration.dlq import DeadLetterQueue
+from soar.integration.evidence import EvidenceBuilder
+from soar.integration.pcap import NoPcapProvider
+from soar.integration.transport import LocalFileTransport
+from soar.integration.zeek_store import ZeekStore
+
+
+def _make_settings(tmp_path: Path, paths: dict[str, Path] | None = None) -> Settings:
+    return Settings(
+        so_host="10.10.1.2",
+        so_user="soar-reader",
+        ssh_key_path="/etc/soar/keys/soar_reader",
+        eve_dir=str(paths["suricata_dir"]) if paths else str(tmp_path / "suricata"),
+        zeek_dir=str(paths["zeek_dir"]) if paths else str(tmp_path / "zeek"),
+        checkpoint_db=str(tmp_path / "soar.db"),
+        audit_path=str(tmp_path / "audit.jsonl"),
+        dlq_path=str(tmp_path / "dlq.jsonl"),
+        inventory=[
+            InventoryHost(
+                target_host_id="VIC",
+                management_ip="10.10.1.20",
+                lab_ip="10.10.10.20",
+            )
+        ],
+    )
+
+
+async def _build_fixture_bundles(tmp_path: Path) -> tuple[Settings, list[EvidenceBundle]]:
+    base_time = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+    paths = build_so_tree(tmp_path / "nsm", base_time=base_time)
+    settings = _make_settings(tmp_path, paths)
+
+    ckpt = CheckpointStore(settings.checkpoint_db)
+    dedup = DedupStore(ckpt.conn)
+    zeek_store = ZeekStore(ckpt.conn)
+    dlq = DeadLetterQueue(settings.dlq_path)
+    audit = AuditLog(settings.audit_path)
+    adapter = FileEveZeekAdapter(
+        settings=settings,
+        transport=LocalFileTransport(),
+        checkpoint_store=ckpt,
+        dedup_store=dedup,
+        zeek_store=zeek_store,
+        dlq=dlq,
+        audit=audit,
+    )
+    alerts = await adapter.poll()
+    builder = EvidenceBuilder(
+        settings=settings,
+        zeek_store=zeek_store,
+        pcap_provider=NoPcapProvider(),
+        hmac_key=b"test-hmac-key-material",
+    )
+    bundles = [await builder.build(alert) for alert in alerts]
+    ckpt.close()
+    return settings, bundles
+
+
+def test_targets_helpers(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    assert resolve_target(settings, "10.10.10.20") == {
+        "target_host_id": "VIC",
+        "management_ip": "10.10.1.20",
+        "lab_ip": "10.10.10.20",
+    }
+    assert resolve_target(settings, "10.10.10.99") is None
+    assert resolve_target(settings, "not-an-ip") is None
+    assert is_lab_ip("10.10.10.10", settings) is True
+    assert is_lab_ip("10.10.1.10", settings) is False
+    assert is_mgmt_ip("10.10.1.20", settings) is True
+    assert is_mgmt_ip("10.10.10.20", settings) is False
+
+
+async def test_fallback_uc02_and_uc05_from_fixtures(tmp_path: Path) -> None:
+    settings, bundles = await _build_fixture_bundles(tmp_path)
+
+    uc02_bundle = next(
+        b for b in bundles if b.alert.original_ref.sid_or_uid.startswith("heuristic:ftp_530:")
+    )
+    triage_uc02 = rule_based_triage(uc02_bundle, settings)
+    assert triage_uc02.attack_hypothesis.label == "brute-force-ftp"
+    assert triage_uc02.attack_hypothesis.mapped_usecase == "UC02"
+    assert triage_uc02.attack_hypothesis.mitre_attack.included is True
+    assert triage_uc02.attack_hypothesis.mitre_attack.technique_id == "T1110"
+    assert triage_uc02.recommended_response.action == "propose_contain_ip"
+    assert triage_uc02.recommended_response.block_src_ip == IPv4Address("10.10.10.10")
+    assert triage_uc02.recommended_response.management_ip == IPv4Address("10.10.1.20")
+    assert triage_uc02.recommended_response.lab_ip == IPv4Address("10.10.10.20")
+    assert triage_uc02.recommended_response.target_host_id == "VIC"
+    assert triage_uc02.recommended_response.policy_hint == "PCY-CONTAIN-FTP-BRUTE"
+    assert triage_uc02.recommended_response.requires_human_approval is True
+    assert triage_uc02.human_approval_required is True
+    assert triage_uc02.confidence.calibrated is False
+    assert triage_uc02.confidence.score == 0.5
+    assert any("pcap_excerpt" in line for line in triage_uc02.missing_information)
+    val_uc02 = validate_triage(triage_uc02.model_dump_json(), uc02_bundle, settings)
+    assert val_uc02.ok is True, val_uc02.errors
+
+    uc05_bundle = next(
+        b for b in bundles if b.alert.original_ref.sid_or_uid.startswith("heuristic:conn_s0:")
+    )
+    triage_uc05 = rule_based_triage(uc05_bundle, settings)
+    assert triage_uc05.attack_hypothesis.label == "dos"
+    assert triage_uc05.attack_hypothesis.mapped_usecase == "UC05"
+    assert triage_uc05.attack_hypothesis.mitre_attack.included is True
+    assert triage_uc05.attack_hypothesis.mitre_attack.technique_id == "T1499"
+    assert "ddos" not in triage_uc05.summary.lower()
+    assert triage_uc05.recommended_response.action == "propose_contain_ip"
+    assert triage_uc05.recommended_response.policy_hint == "PCY-CONTAIN-DOS"
+    val_uc05 = validate_triage(triage_uc05.model_dump_json(), uc05_bundle, settings)
+    assert val_uc05.ok is True, val_uc05.errors
+
+
+def test_fallback_denies_containment_when_unresolvable_or_mgmt_src(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    ftp_rows = [{"command": "PASS", "reply_code": 530} for _ in range(15)]
+
+    def _bundle(src_ip: str, dst_ip: str) -> EvidenceBundle:
+        alert = NormalizedAlert(
+            internal_id="evt-safety-1",
+            source="zeek",
+            original_ref=OriginalRef(sid_or_uid="heuristic:ftp_530:C1", index_or_file="ftp.log"),
+            event_time=datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC),
+            src_ip=src_ip,
+            dst_ip=dst_ip,
+            dst_port=21,
+            protocol="tcp",
+            signature="SOAR zeek-heuristic: repeated FTP 530 login failures",
+        )
+        items = [
+            EvidenceItem(
+                item_id="ev-b#item0",
+                type="zeek_ftp_log",
+                data=ftp_rows,
+                count_total=15,
+                available=True,
+                provenance=Provenance(source="zeek", path="/nsm/zeek/ftp.log", adapter="A"),
+            ),
+            EvidenceItem(
+                item_id="ev-b#item1",
+                type="pcap_excerpt",
+                available=False,
+                reason="no_pcap",
+                provenance=Provenance(source="suricata_pcap", adapter="A"),
+            ),
+        ]
+        return EvidenceBundle(
+            bundle_id="ev-b",
+            alert=alert,
+            evidence_items=items,
+            correlation=Correlation(level="partial", key=f"{src_ip}+{dst_ip}+21"),
+        )
+
+    # dst_ip not in inventory (e.g. MS2 10.10.10.30) -> action must be none
+    no_target = rule_based_triage(_bundle("10.10.10.10", "10.10.10.30"), settings)
+    assert no_target.attack_hypothesis.label == "brute-force-ftp"
+    assert no_target.recommended_response.action == "none"
+    assert no_target.recommended_response.block_src_ip is None
+
+    # src_ip inside mgmt_cidr (10.10.1.0/24) -> action must be none
+    mgmt_src = rule_based_triage(_bundle("10.10.1.50", "10.10.10.20"), settings)
+    assert mgmt_src.recommended_response.action == "none"
+    assert mgmt_src.recommended_response.management_ip is None
+
+    # Missing PCAP reflected in missing_information
+    assert any("pcap_excerpt: không có dữ liệu (no_pcap)" in m for m in mgmt_src.missing_information)
+
+
+def test_fallback_unknown_alert(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    alert = NormalizedAlert(
+        internal_id="evt-unk-1",
+        source="suricata",
+        original_ref=OriginalRef(sid_or_uid="9999", index_or_file="eve.json"),
+        event_time=datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC),
+        src_ip="10.10.10.10",
+        dst_ip="10.10.10.20",
+        dst_port=443,
+        protocol="tcp",
+        signature="Unclassified TLS anomaly",
+    )
+    bundle = EvidenceBundle(
+        bundle_id="ev-unk",
+        alert=alert,
+        evidence_items=[
+            EvidenceItem(
+                item_id="ev-unk#item0",
+                type="suricata_alert",
+                data={"signature": alert.signature},
+                available=True,
+                provenance=Provenance(source="suricata", path="eve.json", adapter="A"),
+            ),
+            EvidenceItem(
+                item_id="ev-unk#item1",
+                type="pcap_excerpt",
+                available=False,
+                reason="no_pcap",
+                provenance=Provenance(source="suricata_pcap", adapter="A"),
+            ),
+        ],
+        correlation=Correlation(level="partial", key="10.10.10.10+10.10.10.20+443"),
+    )
+    triage = rule_based_triage(bundle, settings)
+    assert triage.attack_hypothesis.label == "unknown"
+    assert triage.attack_hypothesis.mitre_attack.included is False
+    assert triage.attack_hypothesis.mitre_attack.technique_id is None
+    assert triage.recommended_response.action == "none"
+    val = validate_triage(triage.model_dump_json(), bundle, settings)
+    assert val.ok is True, val.errors
