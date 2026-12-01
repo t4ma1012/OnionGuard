@@ -6,10 +6,11 @@ import asyncio
 import gzip
 import json
 import posixpath
+import re
 import sqlite3
 import zlib
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -100,6 +101,7 @@ class FileEveZeekAdapter(IAlertSource):
                 checkpoint_store.conn,
                 ftp_window_seconds=settings.ftp_window_seconds,
                 ftp_530_threshold=settings.ftp_530_threshold,
+                ftp_conn_threshold=settings.ftp_conn_threshold,
                 s0_window_seconds=settings.s0_window_seconds,
                 s0_threshold=settings.s0_threshold,
                 late_window_seconds=settings.late_window_seconds,
@@ -309,7 +311,7 @@ class FileEveZeekAdapter(IAlertSource):
                 rec = json.loads(text)
                 if not isinstance(rec, dict):
                     raise ValueError("EVE line JSON must be an object")
-                norm = suricata_alert_to_normalized(rec, path)
+                norm = suricata_alert_to_normalized(rec, path, self._settings)
             except Exception as exc:
                 self._dlq.write(_EVE_STREAM, path, line_offset, str(exc), raw_line)
                 dlq_count += 1
@@ -640,59 +642,44 @@ class FileEveZeekAdapter(IAlertSource):
 
         return (alerts, lines_read, dlq_count)
 
-    async def _poll_single_zeek_log(
-        self,
-        log_name: str,
-        stream_positions: dict[str, dict[str, Any]],
-    ) -> tuple[int, int]:
-        stream = f"zeek:{log_name}"
-        path = posixpath.join(self._settings.zeek_dir.rstrip("/") or "/", log_name)
-        info: FileInfo | None = await self._with_retry(
-            f"stat:{stream}",
-            lambda p=path: self._transport.stat(p),
-        )
-        if info is None:
-            return (0, 0)
-
-        fid = await self._with_retry(
-            f"file_id:{stream}",
-            lambda f=info: file_id(self._transport, f),
-        )
-        ckpt = self._checkpoint.get(stream)
-        last_ts = ckpt.last_ts if ckpt is not None else None
-
-        if ckpt is None:
-            offset = 0
-        elif await self._is_same_file(stream, info, fid, ckpt):
-            offset = ckpt.offset
-        else:
-            # TODO(CONFIRM): đọc nốt phần cuối file đã xoay trong thư mục ngày.
-            self._audit.append(
-                "zeek_rotation_possible_gap",
-                {
-                    "stream": stream,
-                    "path": path,
-                    "old_file_id": ckpt.file_id,
-                    "new_file_id": fid,
-                    "old_offset": ckpt.offset,
-                    "new_size": info.size,
-                },
+    async def _resolve_zeek_dir(self) -> str:
+        raw = self._settings.zeek_dir
+        if hasattr(self._transport, "realpath"):
+            return await self._with_retry(
+                "realpath:zeek_dir",
+                lambda p=raw: self._transport.realpath(p),
             )
-            offset = 0
+        return raw
 
-        new_offset, lines = await self._read_lines_from_file(stream, path, offset, info.size)
+    def _zeek_archive_root(self) -> str:
+        configured = self._settings.zeek_archive_dir
+        if configured != "/nsm/zeek/logs":
+            return configured
+        zeek_dir_clean = self._settings.zeek_dir.rstrip("/") or "/"
+        if zeek_dir_clean != "/nsm/zeek/logs/current":
+            return posixpath.dirname(zeek_dir_clean) or "/"
+        return configured
+
+    def _parse_zeek_lines(
+        self,
+        stream: str,
+        log_name: str,
+        source_path: str,
+        lines: list[tuple[int, bytes]],
+        last_ts: float | None,
+        batch_seen: set[str],
+    ) -> tuple[list[dict[str, Any]], list[tuple[str, float]], int, int, float | None]:
+        records: list[dict[str, Any]] = []
+        dedup_entries: list[tuple[str, float]] = []
         lines_read = 0
         dlq_count = 0
-        batch_records: list[dict[str, Any]] = []
-        dedup_entries: list[tuple[str, float]] = []
-        batch_seen: set[str] = set()
 
         for line_offset, raw_line in lines:
             lines_read += 1
             try:
                 parsed = parse_zeek_line(raw_line)
             except Exception as exc:
-                self._dlq.write(stream, path, line_offset, str(exc), raw_line)
+                self._dlq.write(stream, source_path, line_offset, str(exc), raw_line)
                 dlq_count += 1
                 continue
 
@@ -702,7 +689,7 @@ class FileEveZeekAdapter(IAlertSource):
             try:
                 norm_rec = zeek_record(log_name, parsed)
             except Exception as exc:
-                self._dlq.write(stream, path, line_offset, str(exc), raw_line)
+                self._dlq.write(stream, source_path, line_offset, str(exc), raw_line)
                 dlq_count += 1
                 continue
 
@@ -719,7 +706,191 @@ class FileEveZeekAdapter(IAlertSource):
             if dkey not in batch_seen and not self._dedup.is_seen(dkey):
                 batch_seen.add(dkey)
                 dedup_entries.append((dkey, ts_val))
-                batch_records.append(norm_rec)
+                records.append(norm_rec)
+
+        return (records, dedup_entries, lines_read, dlq_count, last_ts)
+
+    @staticmethod
+    def _match_zeek_archive_range(
+        filename: str,
+        log_type: str,
+        dir_date: datetime,
+        last_ts: float | None,
+        allow_prev_day_wrap: bool,
+    ) -> tuple[float, float] | None:
+        pattern = rf"^{re.escape(log_type)}\.(\d{{2}}):(\d{{2}}):(\d{{2}})-(\d{{2}}):(\d{{2}}):(\d{{2}})\.log\.gz$"
+        match = re.match(pattern, filename)
+        if match is None:
+            return None
+        h1, m1, s1, h2, m2, s2 = (int(g) for g in match.groups())
+        if not (0 <= h1 <= 23 and 0 <= m1 <= 59 and 0 <= s1 <= 59):
+            return None
+        if h2 == 24 and m2 == 0 and s2 == 0:
+            end_dt = datetime(dir_date.year, dir_date.month, dir_date.day, 0, 0, 0, tzinfo=UTC) + timedelta(days=1)
+        elif 0 <= h2 <= 23 and 0 <= m2 <= 59 and 0 <= s2 <= 59:
+            end_dt = datetime(dir_date.year, dir_date.month, dir_date.day, h2, m2, s2, tzinfo=UTC)
+        else:
+            return None
+        start_dt = datetime(dir_date.year, dir_date.month, dir_date.day, h1, m1, s1, tzinfo=UTC)
+        if end_dt <= start_dt:
+            end_dt += timedelta(days=1)
+
+        start_ts = start_dt.timestamp()
+        end_ts = end_dt.timestamp()
+        if last_ts is None:
+            return (start_ts, end_ts)
+        if start_ts <= last_ts <= end_ts:
+            return (start_ts, end_ts)
+        if allow_prev_day_wrap and end_dt.date() > start_dt.date():
+            prev_start = (start_dt - timedelta(days=1)).timestamp()
+            prev_end = (end_dt - timedelta(days=1)).timestamp()
+            if prev_start <= last_ts <= prev_end:
+                return (prev_start, prev_end)
+        return None
+
+    async def _recover_zeek_rotated_tail(
+        self,
+        stream: str,
+        log_name: str,
+        path: str,
+        new_fid: str,
+        new_size: int,
+        ckpt: Checkpoint,
+        last_ts: float | None,
+        batch_seen: set[str],
+    ) -> tuple[list[dict[str, Any]], list[tuple[str, float]], int, int, float | None]:
+        log_type = log_name[:-4] if log_name.endswith(".log") else log_name
+        archive_root = self._zeek_archive_root()
+        if ckpt.last_ts is not None:
+            ref_dt = datetime.fromtimestamp(ckpt.last_ts, tz=UTC)
+            search_dates = [ref_dt, ref_dt + timedelta(days=1)]
+        else:
+            ref_dt = self._clock().astimezone(UTC)
+            search_dates = [ref_dt, ref_dt - timedelta(days=1)]
+
+        candidates: list[tuple[float, float, str, FileInfo]] = []
+        glob_pat = f"{log_type}.*.log.gz"
+        for idx, d in enumerate(search_dates):
+            dated_dir = posixpath.join(archive_root.rstrip("/") or "/", d.strftime("%Y-%m-%d"))
+            listed = await self._with_retry(
+                f"list_zeek_archive:{stream}",
+                lambda dd=dated_dir, pat=glob_pat: self._transport.list_files(dd, pat),
+            )
+            allow_wrap = ckpt.last_ts is not None and idx > 0
+            for finfo in listed:
+                fname = posixpath.basename(finfo.path)
+                span = self._match_zeek_archive_range(fname, log_type, d, ckpt.last_ts, allow_wrap)
+                if span is not None:
+                    candidates.append((span[1], span[0], fname, finfo))
+
+        candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+
+        for _, _, _, archive_info in candidates:
+            raw_gz = await self._with_retry(
+                f"read_all:{stream}:archive",
+                lambda p=archive_info.path: self._transport.read_all(p),
+            )
+            try:
+                decompressed = gzip.decompress(raw_gz)
+            except (OSError, EOFError, zlib.error):
+                continue
+
+            if len(decompressed) < ckpt.offset:
+                continue
+            if ckpt.offset > 0 and ckpt.tail_hash is not None:
+                start = max(0, ckpt.offset - _TAIL_CHECK_BYTES)
+                if sha256_hex(decompressed[start : ckpt.offset]) != ckpt.tail_hash:
+                    continue
+
+            lines: list[tuple[int, bytes]] = []
+            if len(decompressed) > ckpt.offset:
+                remaining = decompressed[ckpt.offset :]
+                consumed_len, lines = _split_complete_lines(remaining, ckpt.offset)
+                if consumed_len < len(remaining):
+                    tail = remaining[consumed_len:]
+                    if tail.endswith(b"\r"):
+                        tail = tail[:-1]
+                    if tail.strip():
+                        lines.append((ckpt.offset + consumed_len, tail))
+
+            records, dedup_entries, lines_read, dlq_count, updated_ts = self._parse_zeek_lines(
+                stream, log_name, archive_info.path, lines, last_ts, batch_seen
+            )
+            self._audit.append(
+                "zeek_rotation_recovered",
+                {
+                    "stream": stream,
+                    "archive_path": archive_info.path,
+                    "old_offset": ckpt.offset,
+                    "archive_size": len(decompressed),
+                    "lines_recovered": lines_read,
+                },
+            )
+            return (records, dedup_entries, lines_read, dlq_count, updated_ts)
+
+        self._audit.append(
+            "zeek_rotation_gap",
+            {
+                "stream": stream,
+                "path": path,
+                "old_file_id": ckpt.file_id,
+                "new_file_id": new_fid,
+                "old_offset": ckpt.offset,
+                "new_size": new_size,
+                "last_ts": ckpt.last_ts,
+            },
+        )
+        return ([], [], 0, 0, last_ts)
+
+    async def _poll_single_zeek_log(
+        self,
+        log_name: str,
+        zeek_dir: str,
+        stream_positions: dict[str, dict[str, Any]],
+    ) -> tuple[int, int]:
+        stream = f"zeek:{log_name}"
+        path = posixpath.join(zeek_dir.rstrip("/") or "/", log_name)
+        info: FileInfo | None = await self._with_retry(
+            f"stat:{stream}",
+            lambda p=path: self._transport.stat(p),
+        )
+        if info is None:
+            return (0, 0)
+
+        fid = await self._with_retry(
+            f"file_id:{stream}",
+            lambda f=info: file_id(self._transport, f),
+        )
+        ckpt = self._checkpoint.get(stream)
+        last_ts = ckpt.last_ts if ckpt is not None else None
+        batch_records: list[dict[str, Any]] = []
+        dedup_entries: list[tuple[str, float]] = []
+        batch_seen: set[str] = set()
+        lines_read = 0
+        dlq_count = 0
+
+        if ckpt is None:
+            offset = 0
+        elif await self._is_same_file(stream, info, fid, ckpt):
+            offset = ckpt.offset
+        else:
+            rot_recs, rot_dedup, rot_lines, rot_dlq, last_ts = await self._recover_zeek_rotated_tail(
+                stream, log_name, path, fid, info.size, ckpt, last_ts, batch_seen
+            )
+            batch_records.extend(rot_recs)
+            dedup_entries.extend(rot_dedup)
+            lines_read += rot_lines
+            dlq_count += rot_dlq
+            offset = 0
+
+        new_offset, lines = await self._read_lines_from_file(stream, path, offset, info.size)
+        cur_recs, cur_dedup, cur_lines, cur_dlq, last_ts = self._parse_zeek_lines(
+            stream, log_name, path, lines, last_ts, batch_seen
+        )
+        batch_records.extend(cur_recs)
+        dedup_entries.extend(cur_dedup)
+        lines_read += cur_lines
+        dlq_count += cur_dlq
 
         new_tail_hash = await self._compute_tail_hash(stream, path, new_offset)
         conn = self._checkpoint.conn
@@ -752,8 +923,11 @@ class FileEveZeekAdapter(IAlertSource):
             lines_read += eve_lines
             dlq_count += eve_dlq
 
+            resolved_zeek_dir = await self._resolve_zeek_dir()
             for log_name in self._settings.zeek_logs:
-                z_lines, z_dlq = await self._poll_single_zeek_log(log_name, stream_positions)
+                z_lines, z_dlq = await self._poll_single_zeek_log(
+                    log_name, resolved_zeek_dir, stream_positions
+                )
                 lines_read += z_lines
                 dlq_count += z_dlq
 

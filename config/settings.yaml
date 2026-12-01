@@ -5,6 +5,7 @@ ssh_known_hosts_path: "/etc/soar/known_hosts"
 eve_dir: "/nsm/suricata"
 eve_glob: "eve-*.json"
 zeek_dir: "/nsm/zeek/logs/current"
+zeek_archive_dir: "/nsm/zeek/logs"
 zeek_logs:
   - conn.log
   - ftp.log
@@ -26,6 +27,7 @@ protected_assets:  # không bao giờ là đối tượng bị chặn
   - "10.10.1.1"    # host
 ftp_window_seconds: 60
 ftp_530_threshold: 10
+ftp_conn_threshold: 10
 s0_window_seconds: 10
 s0_threshold: 100
 zeek_retention_seconds: 86400

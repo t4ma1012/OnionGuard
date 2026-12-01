@@ -144,6 +144,27 @@ class ZeekStore:
         items = [json.loads(str(row["json"])) for row in data_rows]
         return (items, count_total)
 
+    def query_by_community_id(
+        self,
+        community_id: str,
+        log: str | None = "conn",
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Query Zeek records matching *community_id*, optionally filtered by *log* type."""
+        if limit <= 0:
+            return []
+        clauses = ["community_id = ?"]
+        params: list[Any] = [community_id]
+        if log is not None:
+            clauses.append("log = ?")
+            params.append(_norm_log(log))
+        where_sql = " AND ".join(clauses)
+        data_rows = self._conn.execute(
+            f"SELECT json FROM zeek_records WHERE {where_sql} ORDER BY ts ASC, id ASC LIMIT ?",
+            [*params, limit],
+        ).fetchall()
+        return [json.loads(str(row["json"])) for row in data_rows]
+
     def prune(self, older_than: float | datetime) -> int:
         """Delete Zeek records older than *older_than* and return the deleted row count."""
         cutoff = _to_epoch(older_than)

@@ -44,6 +44,15 @@ def _is_s0_heuristic(alert: NormalizedAlert) -> bool:
     )
 
 
+def _is_ftp_brute_alert(alert: NormalizedAlert, settings: Settings) -> bool:
+    sid = alert.original_ref.sid_or_uid
+    if alert.source == "suricata" and sid.isdigit():
+        return int(sid) in settings.response_signature_ids
+    if alert.source == "zeek":
+        return sid.startswith("heuristic:ftp_530:") or sid.startswith("heuristic:ftp_conn:")
+    return False
+
+
 def _collect_missing_info(bundle: EvidenceBundle) -> list[str]:
     out: list[str] = []
     for it in bundle.evidence_items:
@@ -106,6 +115,22 @@ def _find_ftp_530(items: list[EvidenceItem]) -> tuple[EvidenceItem | None, int]:
     return best_item, best_count
 
 
+def _find_ftp_conn_summary(items: list[EvidenceItem]) -> tuple[EvidenceItem | None, int]:
+    best_item: EvidenceItem | None = None
+    best_sessions = 0
+    for item in items:
+        if item.type != "zeek_conn_summary" or not item.available or not isinstance(item.data, dict):
+            continue
+        if _as_int(item.data.get("resp_p")) != 21:
+            continue
+        sessions = _as_int(item.data.get("sessions"))
+        count = sessions if sessions is not None else (item.count_total or 0)
+        if best_item is None or count > best_sessions:
+            best_item = item
+            best_sessions = count
+    return best_item, best_sessions
+
+
 def _find_conn_s0(
     items: list[EvidenceItem],
 ) -> tuple[EvidenceItem | None, EvidenceItem | None, int]:
@@ -164,8 +189,13 @@ def rule_based_triage(bundle: EvidenceBundle, settings: Settings) -> Triage:
     items = bundle.evidence_items
 
     ftp_item, ftp_530_count = _find_ftp_530(items)
+    ftp_conn_item, ftp_conn_sessions = _find_ftp_conn_summary(items)
     conn_summary, conn_log, s0_count = _find_conn_s0(items)
     available_conn = conn_summary or conn_log
+
+    attacker_label = str(alert.attacker_ip or alert.src_ip)
+    victim_label = str(alert.victim_ip or alert.dst_ip)
+    vport_val = alert.victim_port if alert.victim_port is not None else alert.dst_port
 
     base_evidence: list[TriageEvidence] = [
         TriageEvidence(field="src_ip", value=str(alert.src_ip), source="normalized_alert"),
@@ -202,10 +232,10 @@ def rule_based_triage(bundle: EvidenceBundle, settings: Settings) -> Triage:
             level="medium",
             basis=f"{ftp_item.item_id}: reply_code=530 count={ftp_530_count}",
         )
-        dst_port_str = str(alert.dst_port) if alert.dst_port is not None else "21"
+        dst_port_str = str(vport_val) if vport_val is not None else "21"
         summary = (
             f"Phát hiện {ftp_530_count} lần đăng nhập FTP thất bại (mã 530) từ "
-            f"{alert.src_ip} tới {alert.dst_ip}:{dst_port_str} trong nhật ký Zeek."
+            f"{attacker_label} tới {victim_label}:{dst_port_str} trong nhật ký Zeek."
         )
         rationale = (
             f"Tài liệu bằng chứng {ftp_item.item_id} ghi nhận {ftp_530_count} bản ghi "
@@ -214,6 +244,44 @@ def rule_based_triage(bundle: EvidenceBundle, settings: Settings) -> Triage:
         investigation = [
             "Kiểm tra nhật ký xác thực dịch vụ FTP trên máy đích để xác minh có đăng nhập thành công",
             "Đối chiếu PCAP hoặc nhật ký Zeek bổ sung theo địa chỉ nguồn",
+        ]
+    elif (
+        _is_ftp_brute_alert(alert, settings)
+        and ftp_conn_item is not None
+        and ftp_conn_sessions >= settings.ftp_conn_threshold
+    ):
+        label = "brute-force-ftp"
+        mapped_usecase = "UC02"
+        evidence_refs.append(ftp_conn_item.item_id)
+        mitre = MitreAttack(
+            technique_id="T1110",
+            basis=f"{ftp_conn_item.item_id} (zeek_conn_summary resp_p=21 sessions={ftp_conn_sessions})",
+            included=True,
+            note="Khớp luật fallback: nhiều phiên kết nối ngắn tới cổng 21 vượt ngưỡng brute-force FTP",
+        )
+        base_evidence.append(
+            TriageEvidence(
+                field="conn.log resp_p=21 sessions",
+                value=ftp_conn_sessions,
+                source="zeek",
+            )
+        )
+        severity = Severity(
+            level="medium",
+            basis=f"{ftp_conn_item.item_id}: resp_p=21 sessions={ftp_conn_sessions}",
+        )
+        dst_port_str = str(vport_val) if vport_val is not None else "21"
+        summary = (
+            f"Phát hiện {ftp_conn_sessions} phiên kết nối FTP tới "
+            f"{victim_label}:{dst_port_str} từ {attacker_label} trong conn.log (không có ftp.log)."
+        )
+        rationale = (
+            f"Tài liệu bằng chứng {ftp_conn_item.item_id} ghi nhận {ftp_conn_sessions} phiên "
+            f"tới cổng 21 (>= ngưỡng {settings.ftp_conn_threshold})."
+        )
+        investigation = [
+            "Kiểm tra nhật ký xác thực dịch vụ FTP (/var/log/vsftpd.log hoặc auth.log) trên máy đích",
+            "Đối chiếu PCAP hoặc nhật ký conn.log bổ sung theo địa chỉ nguồn",
         ]
     elif available_conn is not None and (
         s0_count >= settings.s0_threshold or _is_s0_heuristic(alert)

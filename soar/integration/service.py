@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import structlog
@@ -11,7 +13,7 @@ import structlog
 from soar.common.audit import AuditLog
 from soar.common.crypto import canonical_json
 from soar.common.db import connect, transaction
-from soar.common.models import EvidenceBundle
+from soar.common.models import EvidenceBundle, NormalizedAlert
 from soar.integration.base import IAlertSource
 from soar.integration.evidence import EvidenceBuilder
 
@@ -28,6 +30,19 @@ CREATE TABLE IF NOT EXISTS bundles (
 
 _BUNDLES_ALERT_INDEX_SQL = "CREATE INDEX IF NOT EXISTS idx_bundles_alert_id ON bundles (alert_id)"
 
+_PENDING_ALERTS_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS pending_alerts (
+    alert_id TEXT PRIMARY KEY,
+    ready_at REAL NOT NULL,
+    alert_json TEXT NOT NULL,
+    enqueued_at TEXT NOT NULL
+)
+"""
+
+_PENDING_ALERTS_READY_INDEX_SQL = (
+    "CREATE INDEX IF NOT EXISTS idx_pending_alerts_ready_at ON pending_alerts (ready_at)"
+)
+
 
 class IntegrationService:
     """Orchestrates alert polling, evidence bundle building, persistence, auditing, and queuing."""
@@ -39,11 +54,17 @@ class IntegrationService:
         audit: AuditLog,
         queue: asyncio.Queue[EvidenceBundle],
         db: str | Path | sqlite3.Connection | None = None,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._source = source
         self._builder = builder
         self._audit = audit
         self._queue = queue
+        self._clock: Callable[[], datetime] = clock if clock is not None else lambda: datetime.now(UTC)
+        self._zeek_delay_seconds = max(
+            0,
+            int(getattr(getattr(builder, "_settings", None), "zeek_delay_seconds", 0)),
+        )
 
         if isinstance(db, sqlite3.Connection):
             self._conn = db
@@ -64,6 +85,13 @@ class IntegrationService:
         with transaction(self._conn):
             self._conn.execute(_BUNDLES_SCHEMA_SQL)
             self._conn.execute(_BUNDLES_ALERT_INDEX_SQL)
+            self._conn.execute(_PENDING_ALERTS_SCHEMA_SQL)
+            self._conn.execute(_PENDING_ALERTS_READY_INDEX_SQL)
+
+    def pending_count(self) -> int:
+        """Return the number of alerts currently waiting in the durable pending_alerts queue."""
+        row = self._conn.execute("SELECT COUNT(*) AS cnt FROM pending_alerts").fetchone()
+        return int(row["cnt"]) if row is not None else 0
 
     def get_bundle(self, bundle_id: str) -> EvidenceBundle | None:
         """Load a persisted EvidenceBundle by *bundle_id*, or None if not found."""
@@ -76,11 +104,56 @@ class IntegrationService:
         return EvidenceBundle.model_validate_json(str(row["json"]))
 
     async def run_once(self) -> list[EvidenceBundle]:
-        """Poll alerts once, build and persist EvidenceBundles, audit, and enqueue them."""
+        """Poll alerts, defer until zeek_delay_seconds elapses, build bundles, and enqueue."""
         alerts = await self._source.poll()
-        built: list[EvidenceBundle] = []
+        now_dt = self._clock()
+        if now_dt.tzinfo is None or now_dt.utcoffset() is None:
+            now_dt = now_dt.replace(tzinfo=UTC)
+        else:
+            now_dt = now_dt.astimezone(UTC)
 
-        for alert in alerts:
+        delay = timedelta(seconds=self._zeek_delay_seconds)
+        if alerts:
+            deferred: list[tuple[str, float]] = []
+            with transaction(self._conn):
+                for alert in alerts:
+                    ready_dt = alert.event_time + delay
+                    ready_epoch = ready_dt.timestamp()
+                    alert_json = canonical_json(alert.model_dump(mode="json"))
+                    self._conn.execute(
+                        """
+                        INSERT OR IGNORE INTO pending_alerts (alert_id, ready_at, alert_json, enqueued_at)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (alert.internal_id, ready_epoch, alert_json, now_dt.isoformat()),
+                    )
+                    if now_dt < ready_dt:
+                        deferred.append((alert.internal_id, ready_epoch))
+            for alert_id, ready_epoch in deferred:
+                self._audit.append(
+                    "alert_deferred",
+                    {
+                        "alert_id": alert_id,
+                        "ready_at": datetime.fromtimestamp(ready_epoch, tz=UTC).isoformat(),
+                        "zeek_delay_seconds": self._zeek_delay_seconds,
+                    },
+                )
+
+        due_rows = self._conn.execute(
+            """
+            SELECT alert_id, alert_json
+            FROM pending_alerts
+            WHERE ready_at <= ?
+            ORDER BY ready_at ASC, alert_id ASC
+            """,
+            (now_dt.timestamp(),),
+        ).fetchall()
+
+        built: list[EvidenceBundle] = []
+        for row in due_rows:
+            alert = NormalizedAlert.model_validate_json(str(row["alert_json"]))
+            if now_dt < alert.event_time + delay:
+                continue
             bundle = await self._builder.build(alert)
             bundle_json = canonical_json(bundle.model_dump(mode="json"))
             sha256_val = bundle.integrity.sha256_bundle if bundle.integrity is not None else ""
@@ -97,6 +170,10 @@ class IntegrationService:
                         bundle_json,
                         bundle.collected_at.isoformat(),
                     ),
+                )
+                self._conn.execute(
+                    "DELETE FROM pending_alerts WHERE alert_id = ?",
+                    (alert.internal_id,),
                 )
 
             self._audit.append(

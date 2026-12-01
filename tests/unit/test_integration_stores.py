@@ -187,6 +187,10 @@ def test_normalize_suricata_and_zeek() -> None:
     assert norm.dst_port == 21
     assert norm.flow_id == "123456"
     assert norm.community_id == "1:comm"
+    assert norm.direction_basis == "alert_src_assumed"
+    assert norm.attacker_ip == IPv4Address("10.10.10.10")
+    assert norm.victim_ip == IPv4Address("10.10.10.20")
+    assert norm.victim_port == 21
 
     # Zeek parsing: blank/comment ignored, epoch and ISO8601 supported, TSV raises ValueError
     assert parse_zeek_line("") is None

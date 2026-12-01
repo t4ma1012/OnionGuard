@@ -45,6 +45,9 @@ class _NoInodeTransport:
     async def read_all(self, path: str) -> bytes:
         return await self._inner.read_all(path)
 
+    async def realpath(self, path: str) -> str:
+        return await self._inner.realpath(path)
+
     async def close(self) -> None:
         await self._inner.close()
 
@@ -78,6 +81,10 @@ class _FlakyTransport:
     async def read_all(self, path: str) -> bytes:
         self._maybe_fail()
         return await self._inner.read_all(path)
+
+    async def realpath(self, path: str) -> str:
+        self._maybe_fail()
+        return await self._inner.realpath(path)
 
     async def close(self) -> None:
         await self._inner.close()
@@ -469,7 +476,7 @@ async def test_no_inode_transport_eve_and_zeek_rotation(tmp_path: Path) -> None:
         alerts1 = await adapter.poll()
         assert [a.signature for a in alerts1] == ["FIXTURE sftp eve 1"]
         audit_before_rot = Path(settings.audit_path).read_text(encoding="utf-8")
-        assert "zeek_rotation_possible_gap" not in audit_before_rot
+        assert "zeek_rotation_gap" not in audit_before_rot
 
         # Simulate Zeek rotation: replace conn.log with a brand-new larger file with different header bytes
         rotated_conn = [
@@ -498,7 +505,7 @@ async def test_no_inode_transport_eve_and_zeek_rotation(tmp_path: Path) -> None:
         assert [a.signature for a in alerts2] == ["FIXTURE sftp eve 2", "FIXTURE sftp eve 3"]
 
         audit_after_rot = Path(settings.audit_path).read_text(encoding="utf-8")
-        assert "zeek_rotation_possible_gap" in audit_after_rot
+        assert "zeek_rotation_gap" in audit_after_rot
 
         rows, total = zeek_store.query("conn", limit=50)
         assert total == 14
@@ -589,7 +596,7 @@ async def test_no_inode_small_file_append_and_same_prefix_tail_check(tmp_path: P
         _, total = zeek_store.query("conn", limit=50)
         assert total == 7
         audit_text = Path(settings.audit_path).read_text(encoding="utf-8")
-        assert "zeek_rotation_possible_gap" not in audit_text
+        assert "zeek_rotation_gap" not in audit_text
     finally:
         await adapter.close()
         ckpt.close()
@@ -628,7 +635,7 @@ async def test_no_inode_small_file_append_and_same_prefix_tail_check(tmp_path: P
         assert t2 == 3
         uids = {r["uid"] for r in rows2}
         assert {"Cold1", "Cnew1", "Cnew2"} == uids
-        assert "zeek_rotation_possible_gap" in Path(settings2.audit_path).read_text(encoding="utf-8")
+        assert "zeek_rotation_gap" in Path(settings2.audit_path).read_text(encoding="utf-8")
     finally:
         await adapter2.close()
         ckpt2.close()
@@ -699,6 +706,9 @@ async def test_eve_rotation_truncated_tail_and_restat_late_append(tmp_path: Path
 
         async def read_all(self, path: str) -> bytes:
             return await self._inner.read_all(path)
+
+        async def realpath(self, path: str) -> str:
+            return await self._inner.realpath(path)
 
         async def close(self) -> None:
             await self._inner.close()

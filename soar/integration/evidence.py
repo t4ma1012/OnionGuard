@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import hmac
 import posixpath
-import sqlite3
 from datetime import timedelta
 from typing import Any, Literal
 from uuid import uuid4
@@ -20,6 +19,7 @@ from soar.common.models import (
     NormalizedAlert,
     Provenance,
 )
+from soar.integration.direction import confirm_with_conn
 from soar.integration.pcap import PcapProvider, PcapResult, flow_key
 from soar.integration.zeek_store import ZeekStore
 
@@ -104,6 +104,10 @@ class EvidenceBuilder:
                 "dst_ip": str(alert.dst_ip),
                 "src_port": alert.src_port,
                 "dst_port": alert.dst_port,
+                "attacker_ip": str(alert.attacker_ip) if alert.attacker_ip is not None else None,
+                "victim_ip": str(alert.victim_ip) if alert.victim_ip is not None else None,
+                "victim_port": alert.victim_port,
+                "direction_basis": alert.direction_basis,
                 "protocol": alert.protocol,
                 "flow_id": alert.flow_id,
                 "community_id": alert.community_id,
@@ -236,15 +240,9 @@ class EvidenceBuilder:
                 return True
             return False
 
-        conn = getattr(self._zeek_store, "_conn", None)
-        if isinstance(conn, sqlite3.Connection):
-            rows = conn.execute(
-                "SELECT orig_h, resp_h, resp_p FROM zeek_records WHERE community_id = ?",
-                (alert.community_id,),
-            ).fetchall()
-            for row in rows:
-                if _tuple_differs(row["orig_h"], row["resp_h"], row["resp_p"]):
-                    return True
+        for rec in self._zeek_store.query_by_community_id(alert.community_id, log=None, limit=100):
+            if _tuple_differs(rec.get("id.orig_h"), rec.get("id.resp_h"), rec.get("id.resp_p")):
+                return True
 
         for rec in in_memory_zeek_rows:
             if rec.get("community_id") == alert.community_id and _tuple_differs(
@@ -321,9 +319,31 @@ class EvidenceBuilder:
         bundle_id = f"ev-bundle-{uuid4()}"
         t_from = alert.event_time - timedelta(seconds=self._settings.evidence_before_seconds)
         t_to = alert.event_time + timedelta(seconds=self._settings.evidence_after_seconds)
-        src_ip = str(alert.src_ip)
-        dst_ip = str(alert.dst_ip)
         max_items = self._settings.evidence_max_items_per_type
+
+        comm_conns: list[dict[str, Any]] = []
+        if alert.community_id:
+            comm_conns = self._zeek_store.query_by_community_id(
+                alert.community_id,
+                log="conn",
+                limit=10,
+            )
+            if comm_conns:
+                alert_ips = {str(alert.src_ip), str(alert.dst_ip)}
+                preferred = next(
+                    (
+                        r
+                        for r in comm_conns
+                        if {str(r.get("id.orig_h")), str(r.get("id.resp_h"))} == alert_ips
+                    ),
+                    comm_conns[0],
+                )
+                alert = confirm_with_conn(alert, preferred)
+
+        attacker_ip = str(alert.attacker_ip) if alert.attacker_ip is not None else None
+        victim_ip = str(alert.victim_ip) if alert.victim_ip is not None else None
+        victim_port = alert.victim_port
+        direction_ok = attacker_ip is not None and victim_ip is not None
 
         items: list[EvidenceItem] = []
         zeek_rows_seen: list[dict[str, Any]] = []
@@ -334,16 +354,30 @@ class EvidenceBuilder:
         if alert.source == "suricata":
             items.append(self._build_suricata_item(next_id(), alert))
 
-        # Zeek connection summary (always included)
-        conn_rows, conn_total = self._zeek_store.query(
-            "conn",
-            orig_h=src_ip,
-            resp_h=dst_ip,
-            resp_p=alert.dst_port,
-            t_from=t_from,
-            t_to=t_to,
-            limit=_CONN_SUMMARY_LIMIT,
-        )
+        # Zeek connection summary (always included; queries use resolved attacker/victim direction)
+        if direction_ok:
+            assert attacker_ip is not None and victim_ip is not None
+            conn_rows, conn_total = self._zeek_store.query(
+                "conn",
+                orig_h=attacker_ip,
+                resp_h=victim_ip,
+                resp_p=victim_port,
+                t_from=t_from,
+                t_to=t_to,
+                limit=_CONN_SUMMARY_LIMIT,
+            )
+            if conn_total == 0 and comm_conns and not self._has_community_id_conflict(alert, comm_conns):
+                matched_comm = [
+                    r
+                    for r in comm_conns
+                    if str(r.get("id.orig_h")) == attacker_ip and str(r.get("id.resp_h")) == victim_ip
+                ]
+                if matched_comm:
+                    conn_rows = matched_comm
+                    conn_total = len(matched_comm)
+        else:
+            conn_rows, conn_total = ([], 0)
+
         zeek_rows_seen.extend(conn_rows)
         conn_prov = Provenance(source="zeek", path=self._zeek_path("conn.log"), adapter="A")
         if conn_total == 0:
@@ -352,16 +386,16 @@ class EvidenceBuilder:
                     item_id=next_id(),
                     type="zeek_conn_summary",
                     data={
-                        "orig_h": src_ip,
-                        "resp_h": dst_ip,
-                        "resp_p": alert.dst_port,
+                        "orig_h": attacker_ip,
+                        "resp_h": victim_ip,
+                        "resp_p": victim_port,
                         "sessions": 0,
                         "conn_states": {},
                     },
                     count_total=0,
                     truncated=False,
                     available=False,
-                    reason="no_records_in_window",
+                    reason="direction_unresolved" if not direction_ok else "no_records_in_window",
                     provenance=conn_prov,
                 )
             )
@@ -375,9 +409,9 @@ class EvidenceBuilder:
                     item_id=next_id(),
                     type="zeek_conn_summary",
                     data={
-                        "orig_h": src_ip,
-                        "resp_h": dst_ip,
-                        "resp_p": alert.dst_port,
+                        "orig_h": attacker_ip,
+                        "resp_h": victim_ip,
+                        "resp_p": victim_port,
                         "sessions": conn_total,
                         "conn_states": conn_states,
                     },
@@ -388,12 +422,13 @@ class EvidenceBuilder:
                 )
             )
 
-        # Port-specific detailed Zeek log item
-        if alert.dst_port == 21:
+        # Port-specific detailed Zeek log item (secondary for UC02 when ftp.log is absent)
+        if direction_ok and victim_port == 21:
+            assert attacker_ip is not None and victim_ip is not None
             all_ftp_rows, ftp_total = self._zeek_store.query(
                 "ftp",
-                orig_h=src_ip,
-                resp_h=dst_ip,
+                orig_h=attacker_ip,
+                resp_h=victim_ip,
                 resp_p=21,
                 t_from=t_from,
                 t_to=t_to,
@@ -444,12 +479,13 @@ class EvidenceBuilder:
                         provenance=ftp_prov,
                     )
                 )
-        elif alert.dst_port in _HTTP_PORTS:
+        elif direction_ok and victim_port in _HTTP_PORTS:
+            assert attacker_ip is not None and victim_ip is not None
             http_rows, http_total = self._zeek_store.query(
                 "http",
-                orig_h=src_ip,
-                resp_h=dst_ip,
-                resp_p=alert.dst_port,
+                orig_h=attacker_ip,
+                resp_h=victim_ip,
+                resp_p=victim_port,
                 t_from=t_from,
                 t_to=t_to,
                 limit=max_items,
@@ -538,7 +574,11 @@ class EvidenceBuilder:
             if level == "corroborated" and (pcap_item.partial or pcap_item.ambiguous):
                 level = "partial"
 
-        corr_key = f"{src_ip}+{dst_ip}+{alert.dst_port}+{t_from.isoformat()}..{t_to.isoformat()}"
+        corr_key = (
+            f"{attacker_ip}+{victim_ip}+{victim_port}+{t_from.isoformat()}..{t_to.isoformat()}"
+            if direction_ok
+            else f"{alert.src_ip}+{alert.dst_ip}+{alert.dst_port}+{t_from.isoformat()}..{t_to.isoformat()}"
+        )
         correlation = Correlation(
             level=level,
             key=corr_key,

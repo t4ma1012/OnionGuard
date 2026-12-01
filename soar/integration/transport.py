@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fnmatch
+import os
 import posixpath
 import stat as stat_mod
 from collections.abc import Sequence
@@ -45,6 +46,10 @@ class Transport(Protocol):
 
     async def read_all(self, path: str) -> bytes:
         """Read the entire contents of *path*."""
+        ...
+
+    async def realpath(self, path: str) -> str:
+        """Resolve symlinks and return the canonical path for *path*."""
         ...
 
     async def close(self) -> None:
@@ -134,6 +139,10 @@ class LocalFileTransport:
     async def read_all(self, path: str) -> bytes:
         """Read the entire local file as bytes."""
         return Path(path).read_bytes()
+
+    async def realpath(self, path: str) -> str:
+        """Resolve symlinks on the local filesystem via os.path.realpath."""
+        return os.path.realpath(path)
 
     async def close(self) -> None:
         """No-op close for local filesystem transport."""
@@ -263,6 +272,19 @@ class SshSftpTransport:
             async with sftp.open(path, "rb") as fh:
                 data = await fh.read()
                 return bytes(data)
+        except (OSError, asyncssh.Error):
+            await self._reset_connection()
+            raise
+
+    async def realpath(self, path: str) -> str:
+        """Resolve symlinks on the remote filesystem via SFTP realpath."""
+        try:
+            sftp = await self._ensure_sftp()
+            try:
+                resolved = await sftp.realpath(path)
+                return str(resolved)
+            except asyncssh.SFTPNoSuchFile:
+                return path
         except (OSError, asyncssh.Error):
             await self._reset_connection()
             raise

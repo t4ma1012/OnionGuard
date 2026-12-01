@@ -102,6 +102,10 @@ async def test_fallback_uc02_and_uc05_from_fixtures(tmp_path: Path) -> None:
     uc02_bundle = next(
         b for b in bundles if b.alert.original_ref.sid_or_uid.startswith("heuristic:ftp_530:")
     )
+    assert uc02_bundle.alert.direction_basis == "zeek_conn_orig_h"
+    assert uc02_bundle.alert.attacker_ip == IPv4Address("10.10.10.10")
+    assert uc02_bundle.alert.victim_ip == IPv4Address("10.10.10.20")
+    assert uc02_bundle.alert.victim_port == 21
     triage_uc02 = rule_based_triage(uc02_bundle, settings)
     assert triage_uc02.attack_hypothesis.label == "brute-force-ftp"
     assert triage_uc02.attack_hypothesis.mapped_usecase == "UC02"
@@ -124,6 +128,10 @@ async def test_fallback_uc02_and_uc05_from_fixtures(tmp_path: Path) -> None:
     uc05_bundle = next(
         b for b in bundles if b.alert.original_ref.sid_or_uid.startswith("heuristic:conn_s0:")
     )
+    assert uc05_bundle.alert.direction_basis == "zeek_conn_orig_h"
+    assert uc05_bundle.alert.attacker_ip == IPv4Address("10.10.10.10")
+    assert uc05_bundle.alert.victim_ip == IPv4Address("10.10.10.20")
+    assert uc05_bundle.alert.victim_port == 80
     triage_uc05 = rule_based_triage(uc05_bundle, settings)
     assert triage_uc05.attack_hypothesis.label == "dos"
     assert triage_uc05.attack_hypothesis.mapped_usecase == "UC05"

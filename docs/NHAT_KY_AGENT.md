@@ -68,3 +68,7 @@
 | 12-02 01:50 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && grep -n "late_window_seconds == 120" tests/u… |  |
 | 12-02 01:50 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' p='soar/ai/fallback_rules.… |  |
 | 12-02 01:51 | Gemini:agy | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && git add -A && git commit -qm "checkpoint tru… |  |
+| 12-02 02:01 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && tail -8 /tmp/claude-1000/-mnt-d-HK3-NT534-An… |  |
+| 12-02 02:01 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && git diff soar/ai/fallback_rules.py / grep -n… |  |
+| 12-02 02:02 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && sed -i 's/ (now_dt.timestamp() + 1.0,),/ (no… |  |
+| 12-02 02:02 | Gemini:agy | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && S=/tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-… |  |

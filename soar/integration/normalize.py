@@ -8,8 +8,16 @@ from datetime import UTC, datetime
 from typing import Any
 
 from soar.ai.redact import redact_text
+from soar.common.config import Settings
 from soar.common.crypto import canonical_json
 from soar.common.models import NormalizedAlert, OriginalRef
+from soar.integration.direction import resolve_static
+
+_DEFAULT_SETTINGS = Settings(
+    so_host="10.10.1.2",
+    so_user="soar-reader",
+    ssh_key_path="/etc/soar/keys/soar_reader",
+)
 
 _ZEEK_LOG_FIELDS: dict[str, tuple[str, ...]] = {
     "conn": ("proto", "service", "duration", "orig_bytes", "resp_bytes", "conn_state", "history"),
@@ -65,7 +73,11 @@ def parse_zeek_ts(ts_val: Any) -> float:
     raise ValueError(f"Unsupported Zeek timestamp type: {ts_val!r}")
 
 
-def suricata_alert_to_normalized(rec: dict[str, Any], file: str) -> NormalizedAlert | None:
+def suricata_alert_to_normalized(
+    rec: dict[str, Any],
+    file: str,
+    settings: Settings | None = None,
+) -> NormalizedAlert | None:
     """Convert a Suricata EVE record to NormalizedAlert if event_type == 'alert', else None."""
     if rec.get("event_type") != "alert":
         return None
@@ -99,7 +111,7 @@ def suricata_alert_to_normalized(rec: dict[str, Any], file: str) -> NormalizedAl
     community_id = rec.get("community_id")
     redacted_excerpt, _ = redact_text(canonical_json(rec))
 
-    return NormalizedAlert(
+    alert = NormalizedAlert(
         source="suricata",
         original_ref=OriginalRef(sid_or_uid=str(sig_id), index_or_file=file),
         event_time=event_time,
@@ -114,6 +126,7 @@ def suricata_alert_to_normalized(rec: dict[str, Any], file: str) -> NormalizedAl
         community_id=str(community_id) if community_id is not None else None,
         flow_id=str(flow_id) if flow_id is not None else None,
     )
+    return resolve_static(alert, settings if settings is not None else _DEFAULT_SETTINGS)
 
 
 def parse_zeek_line(line: str | bytes) -> dict[str, Any] | None:
@@ -121,8 +134,6 @@ def parse_zeek_line(line: str | bytes) -> dict[str, Any] | None:
 
     Raises ValueError for non-JSON lines (e.g., TSV format) so callers can send them to DLQ.
     """
-    # TODO(CONFIRM): SO ghi Zeek dạng JSON với ts ISO8601.
-    # TODO(CONFIRM): Định dạng log Zeek trên SO thực tế (JSON hay TSV).
     text = line.decode("utf-8", errors="strict") if isinstance(line, bytes) else line
     stripped = text.strip()
     if not stripped or stripped.startswith("#"):

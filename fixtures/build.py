@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 
 def _ensure_utc(dt: datetime | None) -> datetime:
@@ -53,11 +54,144 @@ def _eve_alert(
     return json.dumps(rec, separators=(",", ":"))
 
 
-def build_so_tree(root: Path, base_time: datetime | None = None) -> dict[str, Path]:
+def build_lab_verified_tree(root: Path, base_time: datetime | None = None) -> dict[str, Path]:
+    """Build a lab-verified /nsm tree inside *root* matching Security Onion Dec 2026 observations.
+
+    Features:
+    - Suricata EVE alert with ISO ``+0000`` timestamp, ``flow_id``, ``in_iface: bond0``,
+      ``community_id`` ``1:<base64>``, sid 2002383 (response rule: ``src_ip=10.10.10.20:21``,
+      ``dest_ip=10.10.10.10``), category, severity, metadata.
+    - Zeek ``conn.log`` JSON with epoch float ``ts``, matching ``community_id``, short FTP sessions
+      ``10.10.10.10 -> 10.10.10.20:21``, and extra fields (``ja4``, ``ja4s``, ``orig_mac_oui``).
+    - No ``ftp.log`` / ``http.log`` / ``dns.log``.
+    - Symlink ``zeek/logs/current`` -> ``zeek/spool/logger``.
+    - Dated archive directory ``zeek/logs/<YYYY-MM-DD>/`` with a rotated ``.log.gz`` file.
+    """
+    base = _ensure_utc(base_time)
+    suricata_dir = root / "suricata"
+    zeek_logs_dir = root / "zeek" / "logs"
+    zeek_spool_dir = root / "zeek" / "spool" / "logger"
+    zeek_current = zeek_logs_dir / "current"
+    zeek_dated_dir = zeek_logs_dir / base.strftime("%Y-%m-%d")
+
+    suricata_dir.mkdir(parents=True, exist_ok=True)
+    zeek_logs_dir.mkdir(parents=True, exist_ok=True)
+    zeek_spool_dir.mkdir(parents=True, exist_ok=True)
+    zeek_dated_dir.mkdir(parents=True, exist_ok=True)
+
+    if not zeek_current.exists() and not zeek_current.is_symlink():
+        os.symlink(os.path.relpath(zeek_spool_dir, zeek_logs_dir), zeek_current, target_is_directory=True)
+
+    comm_id_match = "1:bGFiLXZlcmlmaWVkLWZ0cC0wMQ=="
+    eve_ts = (base + timedelta(seconds=10)).strftime("%Y-%m-%dT%H:%M:%S.123456+0000")
+    eve_rec: dict[str, Any] = {
+        "timestamp": eve_ts,
+        "flow_id": 77002002383,
+        "in_iface": "bond0",
+        "event_type": "alert",
+        "src_ip": "10.10.10.20",
+        "src_port": 21,
+        "dest_ip": "10.10.10.10",
+        "dest_port": 51001,
+        "proto": "TCP",
+        "community_id": comm_id_match,
+        "alert": {
+            "action": "allowed",
+            "gid": 1,
+            "signature_id": 2002383,
+            "rev": 1,
+            "signature": "ET SCAN Potential FTP Brute-Force attempt response",
+            "category": "Attempted Information Leak",
+            "severity": 2,
+            "metadata": {
+                "created_at": ["2010_07_30"],
+                "updated_at": ["2020_08_19"],
+            },
+        },
+    }
+    eve_live_path = suricata_dir / f"eve-{base:%Y-%m-%d-%H}:00.json"
+    eve_live_path.write_text(json.dumps(eve_rec, separators=(",", ":")) + "\n", encoding="utf-8")
+
+    # Previous hour rotated Zeek archive in dated dir
+    prev_hour = base - timedelta(hours=1)
+    prev_archive = zeek_dated_dir / (
+        f"conn.{prev_hour:%H}:00:00-{base:%H}:00:00.log.gz"
+    )
+    prev_conn = {
+        "ts": prev_hour.timestamp() + 12.5,
+        "uid": "ClabPrev0001",
+        "id.orig_h": "10.10.10.10",
+        "id.orig_p": 49000,
+        "id.resp_h": "10.10.10.20",
+        "id.resp_p": 22,
+        "proto": "tcp",
+        "duration": 0.5,
+        "conn_state": "SF",
+        "community_id": "1:cHJldi1ob3VyLWNvbm4=",
+        "ja4": "t13d1516h2_8daaf6152771_e5627efa2ab1",
+        "orig_mac_oui": "00:0c:29",
+    }
+    prev_archive.write_bytes(
+        gzip.compress((json.dumps(prev_conn, separators=(",", ":")) + "\n").encode("utf-8"))
+    )
+
+    # Live Zeek conn.log in spool/logger (accessible via current symlink), NO ftp.log
+    base_epoch = base.timestamp()
+    conn_lines: list[str] = []
+    for idx in range(15):
+        cid = comm_id_match if idx == 0 else f"1:bGFiLXZlcmlmaWVkLWZ0cC0{idx + 2:02d}="
+        conn_lines.append(
+            json.dumps(
+                {
+                    "ts": base_epoch + 1.0 + idx * 1.5,
+                    "uid": f"ClabFtp{idx:04d}",
+                    "id.orig_h": "10.10.10.10",
+                    "id.orig_p": 51001 + idx,
+                    "id.resp_h": "10.10.10.20",
+                    "id.resp_p": 21,
+                    "proto": "tcp",
+                    "service": "ftp",
+                    "duration": 0.14,
+                    "orig_bytes": 64,
+                    "resp_bytes": 128,
+                    "conn_state": "SF",
+                    "history": "ShADadFf",
+                    "community_id": cid,
+                    "ja4": "t13d1516h2_8daaf6152771_e5627efa2ab1",
+                    "ja4s": "t130200_1301_234ea6891581",
+                    "orig_mac_oui": "00:0c:29",
+                },
+                separators=(",", ":"),
+            )
+        )
+    conn_log_path = zeek_spool_dir / "conn.log"
+    conn_log_path.write_text("\n".join(conn_lines) + "\n", encoding="utf-8")
+
+    return {
+        "suricata_dir": suricata_dir,
+        "eve_live": eve_live_path,
+        "zeek_logs_dir": zeek_logs_dir,
+        "zeek_spool_dir": zeek_spool_dir,
+        "zeek_dir": zeek_current,
+        "zeek_dated_dir": zeek_dated_dir,
+        "prev_conn_archive": prev_archive,
+        "conn_log": zeek_current / "conn.log",
+        "spool_conn_log": conn_log_path,
+    }
+
+
+def build_so_tree(
+    root: Path,
+    base_time: datetime | None = None,
+    *,
+    scenario: Literal["legacy", "lab_verified"] = "legacy",
+) -> dict[str, Path]:
     """Build a mock Security Onion /nsm directory tree inside *root*.
 
     Never commit files containing ':' to Git; tests call this into *tmp_path*.
     """
+    if scenario == "lab_verified":
+        return build_lab_verified_tree(root, base_time=base_time)
     base = _ensure_utc(base_time)
     suricata_dir = root / "suricata"
     zeek_dir = root / "zeek" / "logs" / "current"
@@ -261,3 +395,34 @@ def rotate_eve(root: Path, new_name: str, gzip_old: bool = True) -> Path:
     new_path = suricata_dir / new_name
     new_path.write_bytes(b"")
     return new_path
+
+
+def rotate_zeek(
+    root: Path,
+    log_name: str,
+    start_dt: datetime,
+    end_dt: datetime,
+    new_lines: Sequence[str] = (),
+) -> tuple[Path, Path]:
+    """Rotate a live Zeek log into ``zeek/logs/<YYYY-MM-DD>/<type>.<HH:MM:SS>-<HH:MM:SS>.log.gz``."""
+    start_utc = _ensure_utc(start_dt)
+    end_utc = _ensure_utc(end_dt)
+    zeek_logs_dir = root / "zeek" / "logs"
+    zeek_current = zeek_logs_dir / "current"
+    live_dir = zeek_current.resolve() if zeek_current.exists() else zeek_current
+    live_path = live_dir / log_name
+
+    log_type = log_name[:-4] if log_name.endswith(".log") else log_name
+    dated_dir = zeek_logs_dir / start_utc.strftime("%Y-%m-%d")
+    dated_dir.mkdir(parents=True, exist_ok=True)
+    archive_name = f"{log_type}.{start_utc:%H:%M:%S}-{end_utc:%H:%M:%S}.log.gz"
+    archive_path = dated_dir / archive_name
+
+    old_bytes = live_path.read_bytes() if live_path.exists() else b""
+    archive_path.write_bytes(gzip.compress(old_bytes))
+
+    if live_path.exists():
+        live_path.unlink()
+    content = "".join(line if line.endswith("\n") else f"{line}\n" for line in new_lines)
+    live_path.write_text(content, encoding="utf-8")
+    return (archive_path, live_path)

@@ -43,9 +43,12 @@ CREATE TABLE IF NOT EXISTS heuristic_windows (
 """
 
 _RULE_FTP_530 = "ftp_530"
+_RULE_FTP_CONN = "ftp_conn"
 _RULE_CONN_S0 = "conn_s0"
+_SHORT_FTP_MAX_DURATION_SECONDS = 10.0
 _RULE_TO_LOG: dict[str, str] = {
     _RULE_FTP_530: "ftp",
+    _RULE_FTP_CONN: "conn",
     _RULE_CONN_S0: "conn",
 }
 
@@ -66,6 +69,16 @@ def _as_int(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _as_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        val = float(value)
+    except (TypeError, ValueError):
+        return None
+    return val if math.isfinite(val) else None
 
 
 def _valid_ip(value: Any) -> str | None:
@@ -99,6 +112,7 @@ class ZeekHeuristics:
         s0_threshold: int = 100,
         late_window_seconds: int = 120,
         dlq: DeadLetterQueue | None = None,
+        ftp_conn_threshold: int = 10,
     ) -> None:
         if isinstance(db, sqlite3.Connection):
             self._conn = db
@@ -108,6 +122,7 @@ class ZeekHeuristics:
             self._owns_conn = True
         self._ftp_window_seconds = ftp_window_seconds
         self._ftp_530_threshold = ftp_530_threshold
+        self._ftp_conn_threshold = ftp_conn_threshold
         self._s0_window_seconds = s0_window_seconds
         self._s0_threshold = s0_threshold
         self._late_window_seconds = late_window_seconds
@@ -244,16 +259,28 @@ class ZeekHeuristics:
                     uid,
                     self._ftp_window_seconds,
                 )
-            elif log_name == "conn" and rec.get("conn_state") == "S0":
-                self._increment_window(
-                    _RULE_CONN_S0,
-                    orig_ip,
-                    resp_ip,
-                    resp_p,
-                    ts,
-                    uid,
-                    self._s0_window_seconds,
-                )
+            if log_name == "conn":
+                if rec.get("conn_state") == "S0":
+                    self._increment_window(
+                        _RULE_CONN_S0,
+                        orig_ip,
+                        resp_ip,
+                        resp_p,
+                        ts,
+                        uid,
+                        self._s0_window_seconds,
+                    )
+                dur = _as_float(rec.get("duration"))
+                if resp_p == 21 and (dur is None or dur <= _SHORT_FTP_MAX_DURATION_SECONDS):
+                    self._increment_window(
+                        _RULE_FTP_CONN,
+                        orig_ip,
+                        resp_ip,
+                        resp_p,
+                        ts,
+                        uid,
+                        self._ftp_window_seconds,
+                    )
 
     def flush_closed(self, now: datetime | float | None = None) -> list[NormalizedAlert]:
         """Close windows past per-log watermark or wall-clock *now* + late_window_seconds."""
@@ -307,6 +334,10 @@ class ZeekHeuristics:
                     signature = "SOAR zeek-heuristic: repeated FTP 530 login failures"
                     log_file = "ftp.log"
                     sid_or_uid = f"heuristic:ftp_530:{first_uid}"
+                elif rule == _RULE_FTP_CONN and count >= self._ftp_conn_threshold:
+                    signature = "SOAR zeek-heuristic: many short FTP connections"
+                    log_file = "conn.log"
+                    sid_or_uid = f"heuristic:ftp_conn:{first_uid}"
                 elif rule == _RULE_CONN_S0 and count >= self._s0_threshold:
                     signature = "SOAR zeek-heuristic: SYN flood (S0) single source"
                     log_file = "conn.log"
@@ -341,6 +372,10 @@ class ZeekHeuristics:
                         raw_excerpt=excerpt[:4096],
                         community_id=None,
                         flow_id=None,
+                        attacker_ip=orig_h,
+                        victim_ip=resp_h,
+                        victim_port=resp_p,
+                        direction_basis="zeek_conn_orig_h",
                     )
                 except (ValidationError, ValueError) as exc:
                     if self._dlq is not None:

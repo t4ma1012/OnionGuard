@@ -533,7 +533,11 @@ async def test_community_id_bidirectional_match_and_s0_heuristic_strict_prefix(t
             community_id="1:bidir001",
         )
         bundle = await EvidenceBuilder(settings, zeek_store, NoPcapProvider(), _TEST_KEY).build(alert)
-        assert bundle.correlation.level == "partial"
+        assert bundle.alert.direction_basis == "zeek_conn_orig_h"
+        assert str(bundle.alert.attacker_ip) == "10.10.10.10"
+        assert str(bundle.alert.victim_ip) == "10.10.10.20"
+        assert bundle.alert.victim_port == 21
+        assert bundle.correlation.level == "corroborated"
         assert not any(it.type == "zeek_conn_log" for it in bundle.evidence_items)
 
         pcap_ok = StaticPcapProvider(

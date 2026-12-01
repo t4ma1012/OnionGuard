@@ -18,10 +18,13 @@ _ENV_OVERRIDABLE_FIELDS: tuple[str, ...] = (
     "eve_dir",
     "eve_glob",
     "zeek_dir",
+    "zeek_archive_dir",
     "checkpoint_db",
     "audit_path",
     "dlq_path",
     "late_window_seconds",
+    "zeek_delay_seconds",
+    "ftp_conn_threshold",
     "evidence_before_seconds",
     "evidence_after_seconds",
     "pcap_max_bytes",
@@ -59,6 +62,7 @@ class Settings(BaseModel):
     eve_dir: str = "/nsm/suricata"
     eve_glob: str = "eve-*.json"
     zeek_dir: str = "/nsm/zeek/logs/current"
+    zeek_archive_dir: str = "/nsm/zeek/logs"
     zeek_logs: list[str] = Field(
         default_factory=lambda: ["conn.log", "ftp.log", "http.log", "dns.log", "notice.log"]
     )
@@ -75,6 +79,7 @@ class Settings(BaseModel):
     protected_assets: list[IPvAnyAddress] = Field(default_factory=list)
     ftp_window_seconds: int = Field(default=60, gt=0)
     ftp_530_threshold: int = Field(default=10, gt=0)
+    ftp_conn_threshold: int = Field(default=10, gt=0)
     s0_window_seconds: int = Field(default=10, gt=0)
     s0_threshold: int = Field(default=100, gt=0)
     zeek_retention_seconds: int = Field(default=86400, gt=0)
