@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, IPvAnyAddress, field_validator
@@ -14,11 +14,13 @@ _ENV_OVERRIDABLE_FIELDS: tuple[str, ...] = (
     "so_host",
     "so_user",
     "ssh_key_path",
+    "ssh_known_hosts_path",
     "eve_dir",
     "eve_glob",
     "zeek_dir",
     "checkpoint_db",
     "audit_path",
+    "dlq_path",
     "late_window_seconds",
     "bundle_max_bytes",
     "evidence_max_items_per_type",
@@ -45,6 +47,7 @@ class Settings(BaseModel):
     so_host: str
     so_user: str
     ssh_key_path: str
+    ssh_known_hosts_path: str = "/etc/soar/known_hosts"
     eve_dir: str = "/nsm/suricata"
     eve_glob: str = "eve-*.json"
     zeek_dir: str = "/nsm/zeek/logs/current"
@@ -53,7 +56,18 @@ class Settings(BaseModel):
     )
     checkpoint_db: str = "data/soar.db"
     audit_path: str = "data/audit.jsonl"
+    dlq_path: str = "data/dlq.jsonl"
+    start_from: Literal["oldest", "live_end"] = "oldest"
     late_window_seconds: int = Field(default=120, ge=0)
+    ftp_window_seconds: int = Field(default=60, gt=0)
+    ftp_530_threshold: int = Field(default=10, gt=0)
+    s0_window_seconds: int = Field(default=10, gt=0)
+    s0_threshold: int = Field(default=100, gt=0)
+    zeek_retention_seconds: int = Field(default=86400, gt=0)
+    dedup_retention_seconds: int = Field(default=86400, gt=0)
+    transport_max_retries: int = Field(default=3, ge=0)
+    transport_retry_base_seconds: float = Field(default=1.0, ge=0.0)
+    transport_retry_max_seconds: float = Field(default=10.0, ge=0.0)
     bundle_max_bytes: int = Field(default=262144, gt=0)
     evidence_max_items_per_type: int = Field(default=50, gt=0)
     inventory: list[InventoryHost] = Field(default_factory=list)

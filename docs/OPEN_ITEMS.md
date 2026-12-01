@@ -9,3 +9,5 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | Cách lấy PCAP programmatic trên bản SO free | soar/integration/pcap.py | thử `/nsm/suripcap/` hoặc SOC PCAP UI |
 | Nhà cung cấp/model LLM | soar/ai/llm | chọn theo mục 12 spec |
 | Model embedding | (Phase 4) | — |
+| Định dạng Zeek trên SO (JSON với `ts` ISO8601 hay TSV) | `soar/integration/normalize.py` | Xem trực tiếp 1 dòng `/nsm/zeek/logs/current/conn.log` trên SO |
+| Đọc nốt phần cuối file Zeek đã xoay trong thư mục ngày | `soar/integration/adapter_a_file.py` | Kiểm tra cấu trúc `/nsm/zeek/logs/YYYY-MM-DD/` trên SO |

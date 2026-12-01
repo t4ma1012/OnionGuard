@@ -1,6 +1,7 @@
 so_host: "10.10.1.2"
 so_user: "soar-reader"
 ssh_key_path: "/etc/soar/keys/soar_reader"
+ssh_known_hosts_path: "/etc/soar/known_hosts"
 eve_dir: "/nsm/suricata"
 eve_glob: "eve-*.json"
 zeek_dir: "/nsm/zeek/logs/current"
@@ -12,7 +13,18 @@ zeek_logs:
   - notice.log
 checkpoint_db: "data/soar.db"
 audit_path: "data/audit.jsonl"
+dlq_path: "data/dlq.jsonl"
+start_from: "oldest"
 late_window_seconds: 120
+ftp_window_seconds: 60
+ftp_530_threshold: 10
+s0_window_seconds: 10
+s0_threshold: 100
+zeek_retention_seconds: 86400
+dedup_retention_seconds: 86400
+transport_max_retries: 3
+transport_retry_base_seconds: 1.0
+transport_retry_max_seconds: 10.0
 bundle_max_bytes: 262144
 evidence_max_items_per_type: 50
 lab_cidr: "10.10.10.0/24"
