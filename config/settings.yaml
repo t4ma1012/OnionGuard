@@ -1,0 +1,23 @@
+so_host: "10.10.1.2"
+so_user: "soar-reader"
+ssh_key_path: "/etc/soar/keys/soar_reader"
+eve_dir: "/nsm/suricata"
+eve_glob: "eve-*.json"
+zeek_dir: "/nsm/zeek/logs/current"
+zeek_logs:
+  - conn.log
+  - ftp.log
+  - http.log
+  - dns.log
+  - notice.log
+checkpoint_db: "data/soar.db"
+audit_path: "data/audit.jsonl"
+late_window_seconds: 120
+bundle_max_bytes: 262144
+evidence_max_items_per_type: 50
+lab_cidr: "10.10.10.0/24"
+mgmt_cidr: "10.10.1.0/24"
+inventory:
+  - target_host_id: "VIC"
+    management_ip: "10.10.1.20"
+    lab_ip: "10.10.10.20"

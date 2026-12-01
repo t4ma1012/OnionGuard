@@ -7,3 +7,5 @@
 | D3 | LLM client gọi HTTP bằng httpx, không dùng SDK | Giảm phụ thuộc; dễ fake trong test. |
 | D4 | Phase 0/2/3 trước, Phase 4–8 chưa làm | Người dùng yêu cầu dừng sau Phase 3. |
 | D5 | Chỉ có Gemini Hydrogen → mọi task Gemini dùng Hydrogen/high | `agy models` không liệt kê Neon/Carbon. |
+| D7 | Định danh file = inode nếu có, không thì hash 512 byte đầu; coi là xoay khi id khác hoặc size < offset | SFTP v3 (OpenSSH) không trả inode (phản biện Gemini). |
+| D8 | Model Policy/ActionRecord (§10.2, §10.3b) viết ở Phase 0 dù dùng ở Phase 6 | BP Phase 0 yêu cầu rõ; chỉ là model dữ liệu, rẻ để sửa. |

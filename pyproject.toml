@@ -6,6 +6,7 @@ dependencies = ["pydantic>=2", "pyyaml", "structlog", "asyncssh", "httpx"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
 [tool.ruff]
@@ -14,3 +15,6 @@ line-length = 110
 [tool.mypy]
 python_version = "3.14"
 ignore_missing_imports = true
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
