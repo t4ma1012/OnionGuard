@@ -1,5 +1,9 @@
 # Tiến độ (mới nhất ở trên)
 ngày giờ | task | ai làm | kết quả | file
+2026-12-03 02:15 | Chạy thật chỉ đọc trên VM5 với SO + đọc bù .gz + qua mốc xoay giờ | Claude | 12 alert sid 2002383 (mục tiêu ghi 3), attacker 10.10.10.10, mất/trùng 0, audit OK; heuristic UC02 không báo; chưa review khác hãng | docs/BAO_CAO_CHAY_THAT.md
+2026-12-03 | Chép + cài offline vào ~/soar-deploy trên VM5, smoke test log giả lập | Claude | đạt (SHA, pip check, CLI --local); chờ xác nhận sudo để đọc key soar_reader | scripts/so_survey.sh
+2026-12-03 | Sửa 23 lỗi mypy, make lint chạy cả soar/, CLI in sid/community_id/zeek_conns; thử vào VM5 | Claude | 149 test pass (3.10.12), mypy --strict soar sạch; CHƯA deploy: VM5 và SO đang tắt | soar/integration, soar/cli_readonly.py, Makefile
+2026-12-03 | Kiểm chứng lại yêu cầu Python 3.10/gói offline trên đúng 3.10.12; sửa lệnh khóa trong deploy_vm5.md | Claude | 148 test pass, ruff + make-lint mypy sạch, cài offline OK; mypy cả soar/ còn 23 lỗi; SFTP chưa thử (lệnh bị từ chối quyền) | scripts/deploy_vm5.md
 2026-12-02 02:48 | protected_assets 2 lớp + hỗ trợ Python 3.10 + gói offline + CLI chỉ đọc + deploy_vm5.md | Claude | đạt: 148 test pass trên 3.10.22 và 3.14, lint+mypy sạch | soar/common/compat.py, soar/cli_readonly.py, scripts/deploy_vm5.md
 2026-12-02 02:18 | T7/T8 áp dụng sự thật lab (hướng tấn công, protected assets, Zeek rotation/symlink/delay, UC02 từ conn.log) | Claude (direction/safety/validator/fallback); Gemini:hydrogen/high (integration + review) | đạt 130 test | docs/GIAI_THICH/2026-12-02-cap-nhat-theo-lab-that.md
 2026-12-02 01:15 | Review cuối + sửa lỗi review | Gemini:hydrogen/high review+sửa integration; Claude sửa validator/triage/audit/prompt/config | đạt 104 test, lint+mypy sạch | docs/critiques/review-cuoi.md

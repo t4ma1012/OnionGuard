@@ -24,7 +24,9 @@ make lint
 ```
 
 ## Còn thiếu / rủi ro
-- Chưa chạy trên VM5 thật hay SO thật. VM5 có 3.10.12, test chạy 3.10.22 (cùng nhánh).
-- `mypy --strict` trên `soar/integration` còn lỗi kiểu (không thuộc phạm vi build prompt yêu cầu).
+- Chưa chạy trên VM5 thật hay SO thật.
+- Kiểm chứng lại 2026-12-03 trên đúng Python 3.10.12: checksum wheel OK, cài `--no-index` vào venv sạch + `pip check` OK, 148 test pass, ruff sạch, `mypy --strict` sạch trên `soar/common`, `soar/ai`.
+- `mypy soar` (cả gói, không strict) còn 23 lỗi kiểu: `adapter_a_file.py` (17, mypy không suy ra được kiểu lambda), `heuristics.py` (4, truyền chuỗi vào trường IP), `transport.py` (2, `bytes(data)`; mở `"rb"` nên lúc chạy là bytes). Câu "lint+mypy sạch" trước đây chỉ đúng cho phạm vi `make lint`.
+- `SshSftpTransport` mới có test phần khởi tạo, chưa từng chạy với máy chủ SFTP nào. Lần chạy đầu trên VM5 là lần thử thật.
 - Wheel tải bằng `--platform manylinux2014_x86_64`; cần glibc >= 2.17 (Ubuntu 22.04 có 2.35).
 - `wheels/` không nằm trong git; nếu mất, chạy lại lệnh trong `scripts/deploy_vm5.md` mục 1.
