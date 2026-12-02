@@ -9,9 +9,10 @@ import posixpath
 import re
 import sqlite3
 import zlib
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -119,6 +120,7 @@ class FileEveZeekAdapter(IAlertSource):
         audit: AuditLog,
         heuristics: ZeekHeuristics | None = None,
         clock: Callable[[], datetime] | None = None,
+        backfill_since: date | None = None,
     ) -> None:
         self._settings = settings
         self._transport = transport
@@ -144,6 +146,11 @@ class FileEveZeekAdapter(IAlertSource):
         )
         with _maybe_transaction(self._checkpoint.conn):
             self._checkpoint.conn.execute(_ZEEK_ROTATION_STATE_SCHEMA_SQL)
+        if backfill_since is not None and (self._now_utc().date() - backfill_since).days > _MAX_ZEEK_ARCHIVE_DAYS:
+            raise ValueError(f"backfill_since is more than {_MAX_ZEEK_ARCHIVE_DAYS} days ago")
+        self._backfill_since = backfill_since  # cleared once a catch-up has completed
+        # Alerts already marked seen during the current poll: they must be returned even if the poll fails later.
+        self._committed: list[NormalizedAlert] = []
 
     def _now_utc(self) -> datetime:
         now_dt = self._clock()
@@ -217,7 +224,7 @@ class FileEveZeekAdapter(IAlertSource):
             to_read = min(_READ_CHUNK_BYTES, file_size - read_pos)
             chunk = await self._with_retry(
                 f"read:{stream}",
-                lambda p=path, o=read_pos, n=to_read: self._transport.read(p, o, n),
+                partial(self._transport.read, path, read_pos, to_read),
             )
             if not chunk:
                 break
@@ -237,7 +244,7 @@ class FileEveZeekAdapter(IAlertSource):
         length = offset - start
         chunk = await self._with_retry(
             f"tail_hash:{stream}",
-            lambda p=path, s=start, n=length: self._transport.read(p, s, n),
+            partial(self._transport.read, path, start, length),
         )
         if len(chunk) != length:
             return None
@@ -269,7 +276,7 @@ class FileEveZeekAdapter(IAlertSource):
                         return False
                     head_n = await self._with_retry(
                         f"fp_prefix:{stream}",
-                        lambda p=info.path, n=prefix_len: self._transport.read(p, 0, n),
+                        partial(self._transport.read, info.path, 0, prefix_len),
                     )
                     if len(head_n) != prefix_len or sha256_hex(head_n) != old_hash:
                         return False
@@ -346,6 +353,7 @@ class FileEveZeekAdapter(IAlertSource):
         tail_hash_val: str | None,
         dedup_entries: list[tuple[str, float]],
         prev_ckpt: Checkpoint | None,
+        alerts: Sequence[NormalizedAlert],
     ) -> Checkpoint:
         if prev_ckpt is not None and Path(path).name < Path(prev_ckpt.path).name:
             raise ValueError(
@@ -366,6 +374,7 @@ class FileEveZeekAdapter(IAlertSource):
             )
         if dedup_entries and not dedup_shared:
             self._dedup.mark_seen_many(dedup_entries)
+        self._committed.extend(alerts)
         return saved
 
     def _process_eve_lines(
@@ -422,7 +431,7 @@ class FileEveZeekAdapter(IAlertSource):
         gz_path = f"{ckpt.path}.gz"
         gz_info = await self._with_retry(
             "stat:eve_gz",
-            lambda p=gz_path: self._transport.stat(p),
+            partial(self._transport.stat, gz_path),
         )
         if gz_info is None:
             self._audit.append("eve_file_missing", {"path": ckpt.path})
@@ -431,7 +440,7 @@ class FileEveZeekAdapter(IAlertSource):
 
         raw_gz = await self._with_retry(
             "read_all:eve_gz",
-            lambda p=gz_path: self._transport.read_all(p),
+            partial(self._transport.read_all, gz_path),
         )
         try:
             decompressed = gzip.decompress(raw_gz)
@@ -474,6 +483,7 @@ class FileEveZeekAdapter(IAlertSource):
             tail_hash_val=tail_hash_val,
             dedup_entries=dedup_entries,
             prev_ckpt=ckpt,
+            alerts=alerts,
         )
         stream_positions[_EVE_STREAM] = {"path": gz_path, "offset": new_offset}
         return (True, updated_ckpt, alerts, lines_read, dlq_count, last_ts)
@@ -494,7 +504,7 @@ class FileEveZeekAdapter(IAlertSource):
 
         re_info = await self._with_retry(
             "stat:eve_restat",
-            lambda p=cur_info.path: self._transport.stat(p),
+            partial(self._transport.stat, cur_info.path),
         )
         if re_info is None:
             return await self._recover_eve_gz(ckpt, last_ts, stream_positions)
@@ -502,7 +512,7 @@ class FileEveZeekAdapter(IAlertSource):
         if re_info.size > cur_info.size:
             re_fid = await self._with_retry(
                 "file_id:eve",
-                lambda f=re_info: file_id(self._transport, f),
+                partial(file_id, self._transport, re_info),
             )
             extra_offset, extra_lines = await self._read_lines_from_file(
                 _EVE_STREAM, re_info.path, new_offset, re_info.size
@@ -524,6 +534,7 @@ class FileEveZeekAdapter(IAlertSource):
                 tail_hash_val=th,
                 dedup_entries=e_dedup,
                 prev_ckpt=ckpt,
+                alerts=e_alerts,
             )
             stream_positions[_EVE_STREAM] = {"path": re_info.path, "offset": extra_offset}
             if extra_offset < re_info.size:
@@ -534,7 +545,7 @@ class FileEveZeekAdapter(IAlertSource):
             tail_len = re_info.size - new_offset
             tail_raw = await self._with_retry(
                 "read:eve_tail",
-                lambda p=re_info.path, o=new_offset, n=tail_len: self._transport.read(p, o, n),
+                partial(self._transport.read, re_info.path, new_offset, tail_len),
             )
             if tail_raw.strip():
                 self._dlq.write(
@@ -554,6 +565,7 @@ class FileEveZeekAdapter(IAlertSource):
                 tail_hash_val=th,
                 dedup_entries=[],
                 prev_ckpt=ckpt,
+                alerts=[],
             )
             stream_positions[_EVE_STREAM] = {"path": re_info.path, "offset": re_info.size}
 
@@ -583,7 +595,7 @@ class FileEveZeekAdapter(IAlertSource):
                 live = uncompressed[-1]
                 fid = await self._with_retry(
                     "file_id:eve",
-                    lambda f=live: file_id(self._transport, f),
+                    partial(file_id, self._transport, live),
                 )
                 th = await self._compute_tail_hash(_EVE_STREAM, live.path, live.size)
                 self._checkpoint.set(_EVE_STREAM, live.path, fid, live.size, None, tail_hash=th)
@@ -596,14 +608,14 @@ class FileEveZeekAdapter(IAlertSource):
             last_ts = ckpt.last_ts
             cur_info = await self._with_retry(
                 "stat:eve_ckpt",
-                lambda p=ckpt.path: self._transport.stat(p),
+                partial(self._transport.stat, ckpt.path),
             )
             ckpt_name = Path(ckpt.path).name
 
             if cur_info is not None:
                 fid = await self._with_retry(
                     "file_id:eve",
-                    lambda f=cur_info: file_id(self._transport, f),
+                    partial(file_id, self._transport, cur_info),
                 )
                 same_file = await self._is_same_file(_EVE_STREAM, cur_info, fid, ckpt)
                 if not same_file:
@@ -642,6 +654,7 @@ class FileEveZeekAdapter(IAlertSource):
                     tail_hash_val=th,
                     dedup_entries=file_dedup,
                     prev_ckpt=ckpt,
+                    alerts=file_alerts,
                 )
                 stream_positions[_EVE_STREAM] = {"path": cur_info.path, "offset": new_offset}
 
@@ -679,7 +692,7 @@ class FileEveZeekAdapter(IAlertSource):
             file_offset = start_offset if idx == 0 else 0
             fid = await self._with_retry(
                 "file_id:eve",
-                lambda f=finfo: file_id(self._transport, f),
+                partial(file_id, self._transport, finfo),
             )
             new_offset, lines = await self._read_lines_from_file(
                 _EVE_STREAM, finfo.path, file_offset, finfo.size
@@ -702,6 +715,7 @@ class FileEveZeekAdapter(IAlertSource):
                 tail_hash_val=th,
                 dedup_entries=file_dedup,
                 prev_ckpt=ckpt,
+                alerts=file_alerts,
             )
             stream_positions[_EVE_STREAM] = {"path": finfo.path, "offset": new_offset}
 
@@ -725,7 +739,7 @@ class FileEveZeekAdapter(IAlertSource):
         if hasattr(self._transport, "realpath"):
             return await self._with_retry(
                 "realpath:zeek_dir",
-                lambda p=raw: self._transport.realpath(p),
+                partial(self._transport.realpath, raw),
             )
         return raw
 
@@ -873,7 +887,7 @@ class FileEveZeekAdapter(IAlertSource):
             dated_dir = posixpath.join(archive_root.rstrip("/") or "/", d.strftime("%Y-%m-%d"))
             listed = await self._with_retry(
                 f"list_zeek_archive:{stream}",
-                lambda dd=dated_dir, pat=glob_pat: self._transport.list_files(dd, pat),
+                partial(self._transport.list_files, dated_dir, glob_pat),
             )
             dir_listings.append((d, listed))
 
@@ -939,7 +953,7 @@ class FileEveZeekAdapter(IAlertSource):
             return cache[archive_path]
         raw_gz = await self._with_retry(
             f"read_all:{stream}:archive",
-            lambda p=archive_path: self._transport.read_all(p),
+            partial(self._transport.read_all, archive_path),
         )
         try:
             decompressed = gzip.decompress(raw_gz)
@@ -1133,6 +1147,102 @@ class FileEveZeekAdapter(IAlertSource):
             current_archive_map,
         )
 
+    def _commit_zeek_batch(
+        self,
+        path: str,
+        records: list[dict[str, Any]],
+        dedup_entries: list[tuple[str, float]],
+        save_position: Callable[[], None] | None = None,
+    ) -> None:
+        conn = self._checkpoint.conn
+        dedup_shared = getattr(self._dedup, "_conn", None) is conn
+        with transaction(conn):
+            if dedup_entries and dedup_shared:
+                self._dedup.mark_seen_many(dedup_entries)
+            if records:
+                self._zeek_store_add_many_in_tx(conn, records)
+                for rec in records:
+                    self._heuristics.add_record(rec, dlq=self._dlq, path=path)
+            if save_position is not None:
+                save_position()
+        if dedup_entries and not dedup_shared:
+            self._dedup.mark_seen_many(dedup_entries)
+
+    async def _backfill_compressed(self, since: date) -> tuple[list[NormalizedAlert], int, int]:
+        """Read-only catch-up of rotated ``.gz`` logs from *since* (UTC).
+
+        Checkpoints are not touched, so live tailing is unaffected, and dedup makes a repeat harmless.
+        Uncompressed EVE files and ``current/`` Zeek logs are left to the normal poll.
+        """
+        since_ts = datetime(since.year, since.month, since.day, tzinfo=UTC).timestamp()
+        alerts: list[NormalizedAlert] = []
+        lines_read = 0
+        dlq_count = 0
+        files: list[str] = []
+        failed: list[str] = []
+
+        # Zeek first, so conn rows are stored before any bundle for a backfilled alert is built.
+        for log_name in self._settings.zeek_logs:
+            stream = f"zeek:{log_name}"
+            for _, _, _, finfo in await self._list_zeek_archives(stream, log_name, since_ts):
+                data = await self._read_zeek_archive(stream, finfo.path, {})
+                if data is None:
+                    failed.append(finfo.path)
+                    continue
+                records, dedup_entries, n_lines, n_dlq, _ = self._parse_zeek_lines(
+                    stream, log_name, finfo.path, _extract_zeek_lines(data, 0), None, set()
+                )
+                self._commit_zeek_batch(finfo.path, records, dedup_entries)
+                files.append(finfo.path)
+                lines_read += n_lines
+                dlq_count += n_dlq
+
+        found: dict[str, FileInfo] = {}
+        for pattern in (self._settings.eve_glob, f"{self._settings.eve_glob}.gz"):
+            for finfo in await self._with_retry(
+                "list_eve:backfill",
+                partial(self._transport.list_files, self._settings.eve_dir, pattern),
+            ):
+                found[finfo.path] = finfo
+        ordered = sorted(found.values(), key=lambda f: Path(f.path).name)
+        for idx, finfo in enumerate(ordered):
+            if not finfo.path.endswith(".gz"):
+                continue
+            # A file covers the time until the next one starts (names carry the start date).
+            if idx + 1 < len(ordered):
+                next_day = re.search(r"\d{4}-\d{2}-\d{2}", Path(ordered[idx + 1].path).name)
+                if next_day is not None and next_day.group(0) < since.isoformat():
+                    continue
+            raw = await self._with_retry("read_all:eve_backfill", partial(self._transport.read_all, finfo.path))
+            try:
+                data = gzip.decompress(raw)
+            except (OSError, EOFError, zlib.error):
+                failed.append(finfo.path)
+                continue
+            file_alerts, n_lines, n_dlq, _, file_dedup = self._process_eve_lines(
+                finfo.path, _extract_zeek_lines(data, 0)
+            )
+            wanted = [(a, d) for a, d in zip(file_alerts, file_dedup, strict=True) if d[1] >= since_ts]
+            self._dedup.mark_seen_many([d for _, d in wanted])
+            self._committed.extend(a for a, _ in wanted)
+            alerts.extend(a for a, _ in wanted)
+            files.append(finfo.path)
+            lines_read += n_lines
+            dlq_count += n_dlq
+
+        self._audit.append(
+            "integration_backfill",
+            {
+                "since": since.isoformat(),
+                "files_read": files,
+                "files_failed": failed,
+                "lines_read": lines_read,
+                "alerts_emitted": len(alerts),
+                "dlq_count": dlq_count,
+            },
+        )
+        return (alerts, lines_read, dlq_count)
+
     async def _poll_single_zeek_log(
         self,
         log_name: str,
@@ -1143,14 +1253,14 @@ class FileEveZeekAdapter(IAlertSource):
         path = posixpath.join(zeek_dir.rstrip("/") or "/", log_name)
         info: FileInfo | None = await self._with_retry(
             f"stat:{stream}",
-            lambda p=path: self._transport.stat(p),
+            partial(self._transport.stat, path),
         )
         if info is None:
             return (0, 0)
 
         fid = await self._with_retry(
             f"file_id:{stream}",
-            lambda f=info: file_id(self._transport, f),
+            partial(file_id, self._transport, info),
         )
         ckpt = self._checkpoint.get(stream)
         last_ts = ckpt.last_ts if ckpt is not None else None
@@ -1206,15 +1316,8 @@ class FileEveZeekAdapter(IAlertSource):
                 archive_snapshot = {item[3].path: item[3].size for item in listed_archives}
 
         new_tail_hash = await self._compute_tail_hash(stream, path, new_offset)
-        conn = self._checkpoint.conn
-        dedup_shared = getattr(self._dedup, "_conn", None) is conn
-        with transaction(conn):
-            if dedup_entries and dedup_shared:
-                self._dedup.mark_seen_many(dedup_entries)
-            if batch_records:
-                self._zeek_store_add_many_in_tx(conn, batch_records)
-                for rec in batch_records:
-                    self._heuristics.add_record(rec, dlq=self._dlq, path=path)
+
+        def save_position() -> None:
             self._checkpoint.set(stream, path, fid, new_offset, last_ts, tail_hash=new_tail_hash)
             if did_rotate or archive_snapshot is not None:
                 self._save_rotation_state(
@@ -1223,8 +1326,7 @@ class FileEveZeekAdapter(IAlertSource):
                     archive_snapshot if archive_snapshot is not None else {},
                 )
 
-        if dedup_entries and not dedup_shared:
-            self._dedup.mark_seen_many(dedup_entries)
+        self._commit_zeek_batch(path, batch_records, dedup_entries, save_position)
 
         for audit_payload in recovery_audits:
             self._audit.append("zeek_rotation_recovered", audit_payload)
@@ -1238,8 +1340,16 @@ class FileEveZeekAdapter(IAlertSource):
         lines_read = 0
         dlq_count = 0
         stream_positions: dict[str, dict[str, Any]] = {}
+        self._committed = []
 
         try:
+            if self._backfill_since is not None:
+                old_alerts, old_lines, old_dlq = await self._backfill_compressed(self._backfill_since)
+                self._backfill_since = None
+                alerts.extend(old_alerts)
+                lines_read += old_lines
+                dlq_count += old_dlq
+
             eve_alerts, eve_lines, eve_dlq = await self._poll_eve(stream_positions)
             alerts.extend(eve_alerts)
             lines_read += eve_lines
@@ -1281,9 +1391,9 @@ class FileEveZeekAdapter(IAlertSource):
         except _TransportExhaustedError as exc:
             self._audit.append(
                 "integration_transport_error",
-                {"op": exc.op, "error": str(exc.cause)},
+                {"op": exc.op, "error": str(exc.cause), "alerts_kept": len(self._committed)},
             )
-            return []
+            return list(self._committed)
 
         self._audit.append(
             "integration_poll",

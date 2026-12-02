@@ -13,6 +13,7 @@ import argparse
 import asyncio
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 from soar.ai.fallback_rules import rule_based_triage
@@ -57,7 +58,14 @@ async def run(args: argparse.Namespace) -> int:
     zeek = ZeekStore(ckpt.conn)
     audit = AuditLog(settings.audit_path)
     adapter = FileEveZeekAdapter(
-        settings, transport, ckpt, DedupStore(ckpt.conn), zeek, DeadLetterQueue(settings.dlq_path), audit
+        settings,
+        transport,
+        ckpt,
+        DedupStore(ckpt.conn),
+        zeek,
+        DeadLetterQueue(settings.dlq_path),
+        audit,
+        backfill_since=args.backfill_since,
     )
     queue: asyncio.Queue[EvidenceBundle] = asyncio.Queue()
     service = IntegrationService(
@@ -74,10 +82,20 @@ async def run(args: argparse.Namespace) -> int:
                 current[:] = [bundle]
                 out = await triage.triage(bundle)
                 t = out.triage
+                cid = bundle.alert.community_id
+                conns = zeek.query_by_community_id(cid, log="conn") if cid else []
                 print(
                     json.dumps(
                         {
                             "alert_id": bundle.alert.internal_id,
+                            "sid": bundle.alert.original_ref.sid_or_uid,
+                            "event_time": bundle.alert.event_time.isoformat(),
+                            "community_id": cid,
+                            # conn.log rows joined by community_id; [] means Zeek did not confirm this alert
+                            "zeek_conns": [
+                                {k: r.get(k) for k in ("uid", "id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p")}
+                                for r in conns
+                            ],
                             "bundle_id": bundle.bundle_id,
                             "status": out.status,
                             "direction": bundle.alert.direction_basis,
@@ -110,6 +128,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--interval", type=float, default=15.0, help="seconds between polls")
     ap.add_argument("--no-delay", action="store_true", help="do not wait zeek_delay_seconds (demo)")
     ap.add_argument("--local", action="store_true", help="read the paths in settings from local disk, not SO")
+    ap.add_argument(
+        "--backfill-since",
+        type=date.fromisoformat,
+        metavar="YYYY-MM-DD",
+        help="first poll also reads rotated .gz logs from this UTC date (read-only, safe to repeat)",
+    )
     args = ap.parse_args(argv)
     try:
         return asyncio.run(run(args))

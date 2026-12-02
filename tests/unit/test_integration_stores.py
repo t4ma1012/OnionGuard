@@ -24,6 +24,7 @@ from soar.integration.transport import (
     FileInfo,
     LocalFileTransport,
     SshSftpTransport,
+    _require_bytes,
     file_id,
     parse_fingerprint,
     tail_hash,
@@ -81,6 +82,12 @@ def test_ssh_sftp_transport_requires_known_hosts_and_is_readonly(tmp_path: Path)
     )
     for forbidden_method in ("write", "put", "remove", "unlink", "rename", "rmdir", "mkdir"):
         assert not hasattr(ssh_transport, forbidden_method)
+
+
+def test_sftp_read_result_must_be_bytes() -> None:
+    assert _require_bytes(b"abc") == b"abc"
+    with pytest.raises(TypeError, match="expected bytes"):
+        _require_bytes("abc")
 
 
 def test_checkpoint_store_get_set_roundtrip(tmp_path: Path) -> None:

@@ -41,6 +41,10 @@ def test_readonly_cli_proposes_but_never_executes(
     assert uc02["status"] == "ok" and uc02["executed"] is False
     assert uc02["block_src_ip"] == "10.10.10.10" and uc02["victim_ip"] == "10.10.10.20"
     assert all(x["executed"] is False for x in lines)
+    uc02 = next(x for x in lines if x["sid"] == "2002383")  # the Suricata alert, not the Zeek heuristic
+    assert uc02["community_id"].startswith("1:") and uc02["block_src_ip"] == "10.10.10.10"
+    assert uc02["zeek_conns"], "alert not joined to conn.log by community_id"
+    assert all(c["id.orig_h"] == "10.10.10.10" and c["id.resp_p"] == 21 for c in uc02["zeek_conns"])
     assert verify_chain(tmp_path / "data" / "audit.jsonl")[0]
 
 

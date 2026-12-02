@@ -19,6 +19,13 @@ _FINGERPRINT_BYTES = 512
 _TAIL_CHECK_BYTES = 64
 
 
+def _require_bytes(data: object) -> bytes:
+    """asyncssh types file reads as str; files are opened "rb", so check instead of converting."""
+    if not isinstance(data, bytes):
+        raise TypeError(f"SFTP read returned {type(data).__name__}, expected bytes")
+    return data
+
+
 @dataclass(frozen=True)
 class FileInfo:
     """Metadata for a remote or local log file."""
@@ -259,8 +266,8 @@ class SshSftpTransport:
             sftp = await self._ensure_sftp()
             async with sftp.open(path, "rb") as fh:
                 await fh.seek(offset)
-                data = await fh.read(max_bytes)
-                return bytes(data)
+                data: object = await fh.read(max_bytes)
+                return _require_bytes(data)
         except (OSError, asyncssh.Error):
             await self._reset_connection()
             raise
@@ -270,8 +277,8 @@ class SshSftpTransport:
         try:
             sftp = await self._ensure_sftp()
             async with sftp.open(path, "rb") as fh:
-                data = await fh.read()
-                return bytes(data)
+                data: object = await fh.read()
+                return _require_bytes(data)
         except (OSError, asyncssh.Error):
             await self._reset_connection()
             raise

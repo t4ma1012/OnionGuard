@@ -358,25 +358,28 @@ class ZeekHeuristics:
                     }
                 )
                 try:
-                    alert = NormalizedAlert(
-                        source="zeek",
-                        original_ref=OriginalRef(sid_or_uid=sid_or_uid, index_or_file=log_file),
-                        event_time=datetime.fromtimestamp(first_ts, tz=UTC),
-                        src_ip=orig_h,
-                        dst_ip=resp_h,
-                        src_port=None,
-                        dst_port=resp_p,
-                        protocol="tcp",
-                        signature=signature,
-                        severity_raw=None,
-                        related_logs=[f"{log_file}:{first_uid}"] if first_uid else [],
-                        raw_excerpt=excerpt[:4096],
-                        community_id=None,
-                        flow_id=None,
-                        attacker_ip=orig_h,
-                        victim_ip=resp_h,
-                        victim_port=resp_p,
-                        direction_basis="zeek_conn_orig_h",
+                    # model_validate: same pydantic validation as the constructor; IP fields arrive as str
+                    alert = NormalizedAlert.model_validate(
+                        {
+                            "source": "zeek",
+                            "original_ref": OriginalRef(sid_or_uid=sid_or_uid, index_or_file=log_file),
+                            "event_time": datetime.fromtimestamp(first_ts, tz=UTC),
+                            "src_ip": orig_h,
+                            "dst_ip": resp_h,
+                            "src_port": None,
+                            "dst_port": resp_p,
+                            "protocol": "tcp",
+                            "signature": signature,
+                            "severity_raw": None,
+                            "related_logs": [f"{log_file}:{first_uid}"] if first_uid else [],
+                            "raw_excerpt": excerpt[:4096],
+                            "community_id": None,
+                            "flow_id": None,
+                            "attacker_ip": orig_h,
+                            "victim_ip": resp_h,
+                            "victim_port": resp_p,
+                            "direction_basis": "zeek_conn_orig_h",
+                        }
                     )
                 except (ValidationError, ValueError) as exc:
                     if self._dlq is not None:
