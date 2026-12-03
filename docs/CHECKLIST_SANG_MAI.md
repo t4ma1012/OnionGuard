@@ -90,7 +90,7 @@ Không điền model: LLM giả. Không điền người duyệt: không ai duy�
 ## Chưa kiểm chứng (có thể phải sửa sáng mai)
 
 - Gemini endpoint tương thích OpenAI có nhận `response_format=json_object` và `max_tokens` với model bạn chọn.
-- Định dạng thật của `egress.conf` và cách nó được áp vào firewall.
+- Cách `/usr/local/sbin/vm5-egress.sh` áp `egress.conf` vào firewall (định dạng file đã biết và script đã hiểu).
 - Unit systemd trên VM5, nhất là lệnh bật/tắt live bằng `systemctl edit`.
 - Python 3.10.12 của VM5 (đã kiểm trên 3.10.22).
 - Bật LLM thật nghĩa là tóm tắt log lab (đã che dữ liệu nhạy cảm) rời mạng lab, tới Google và Telegram.

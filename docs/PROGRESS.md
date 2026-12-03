@@ -1,5 +1,6 @@
 # Tiến độ (mới nhất ở trên)
 ngày giờ | task | ai làm | kết quả | file
+2026-12-03 11:05 | morning_vm5.sh hiểu dạng mảng ALLOW_HOSTS thật của VM5; sửa lỗi chèn sai với mảng nhiều dòng | Claude | đạt: 339 test pass, ruff + mypy sạch; dry-run trên VM5 do người dùng chạy bằng bản CŨ | scripts/morning_vm5.sh, tests/safety/test_morning_script.py
 2026-12-03 09:12 | Bước 6: checklist sáng mai theo thứ tự; giải thích; câu hỏi 21-24 | Claude | đạt: 334 test pass; chưa có review chéo (lệnh gửi code bị từ chối quyền) | docs/CHECKLIST_SANG_MAI.md, docs/GIAI_THICH/2026-12-03-gemini-telegram-app.md, docs/CAU_HOI.md
 2026-12-03 09:10 | Tự rà bước 2-3: gỡ rule trước khi thực thi, token sai không làm chết dịch vụ, offset Telegram, vòng gửi tin | Claude | đạt: 334 test pass, ruff + mypy sạch | soar/app.py, soar/telegram/poller.py
 2026-12-03 09:07 | Bước 5: unit systemd soar-app + hướng dẫn cài/gỡ | Claude | đạt: 331 test pass, ruff + mypy sạch; systemd-analyze trên WSL chỉ báo thiếu venv của VM5; chưa thử trên VM5 | scripts/soar-app.service, scripts/install_soar_app.md

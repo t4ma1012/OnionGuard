@@ -23,6 +23,6 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | Giới hạn: ai giữ key `soar-exec` gọi thẳng được wrapper (không qua policy/duyệt); danh sách bảo vệ trên VIC là bản chép tĩnh | `scripts/soar_contain.sh` | giữ key chỉ cho user `soar`; đổi `protected_assets` thì cài lại wrapper | Chấp nhận tạm |
 | Giới hạn: flood giả mạo IP nguồn có thể làm policy UC05 đề xuất chặn máy vô can; chỉ người duyệt ngăn được | `config/policies/PCY-CONTAIN-DOS.yaml` | quyết ở CAU_HOI 18 | Chưa quyết |
 | Giới hạn: lệnh `add` treo trên VIC quá 120 s rồi mới chạy sẽ để lại rule không ai theo dõi | `soar/response/reconciler.py` | `soar_contain.sh list` đối chiếu với store (chưa làm) | Chưa làm |
-| Định dạng `/etc/soar/egress.conf` và thứ gì áp nó vào firewall | `scripts/morning_vm5.sh` (dạng lạ thì không sửa) | `sudo bash morning_vm5.sh --dry-run` trên VM5 | Chưa xác minh |
+| Định dạng `egress.conf` đã biết (mảng `ALLOW_HOSTS=(...)`, từ dry-run trên VM5 ngày 2026-12-03); còn cách `/usr/local/sbin/vm5-egress.sh` áp nó vào firewall | `scripts/morning_vm5.sh` (dạng lạ thì không sửa) | `sudo bash morning_vm5.sh --dry-run` trên VM5 | Chưa xác minh |
 | Unit `soar-app.service`, bật live bằng drop-in `UnsetEnvironment=` rỗng, Telegram Bot API thật | `scripts/soar-app.service`, `soar/telegram/bot_api.py` | `docs/CHECKLIST_SANG_MAI.md` bước 5–7 | Chưa xác minh |
 | Giới hạn: action `needs_review` chặn đề xuất mới cho cùng IP, chưa có lệnh đóng; chưa xoay vòng file audit | `soar/response/state_store.py` | làm sau | Chưa làm |

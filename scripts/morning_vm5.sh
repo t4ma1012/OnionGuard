@@ -21,6 +21,8 @@ ALLOW="generativelanguage.googleapis.com api.telegram.org"
 REQUIRED="GEMINI_API_KEY TELEGRAM_BOT_TOKEN"
 MUST_BLOCK="1.1.1.1:443 1.1.1.1:80 8.8.8.8:443 example.com:443 api.openai.com:443"
 FQDN='([A-Za-z0-9-]+\.)+[A-Za-z]{2,}'
+# dạng thật trên VM5: đúng một dòng mảng bash, chỉ chứa tên miền trong ngoặc kép
+ARRAY_RE='^ALLOW_HOSTS=\(([[:space:]]*"([A-Za-z0-9-]+\.)+[A-Za-z]{2,}")*[[:space:]]*\)$'
 
 failures=0
 ok() { echo "  [OK]   $1"; }
@@ -105,8 +107,57 @@ check_secrets
 check_mode "$READER_KEY" "soar:soar:600 soar:soar:400" || true
 
 echo "== 2. Egress: $EGRESS"
+replace_egress() { # nội dung mới ở stdin: sao lưu, giữ chủ và quyền, thay trong một bước
+  local backup tmp
+  backup="$EGRESS.bak-$(date -u +%Y%m%d-%H%M%S)"
+  cp -p "$EGRESS" "$backup"
+  tmp=$(mktemp "$EGRESS.new.XXXXXX")
+  cp -p "$EGRESS" "$tmp"
+  cat >"$tmp"
+  mv "$tmp" "$EGRESS"
+  ok "đã cập nhật; bản cũ: $backup (khôi phục: cp -p '$backup' '$EGRESS')"
+}
+note_extra() { # <các tên miền đang có>
+  local h out=""
+  for h in $1; do
+    [[ " $ALLOW " == *" $h "* ]] || out+="$h "
+  done
+  [[ -z "$out" ]] || note "đích khác đang được cho phép sẵn (xem lại có cần không): $out"
+}
+update_array() { # <dòng ALLOW_HOSTS=(...)>
+  local old="$1" new host line content present=" " add=""
+  while read -r host; do
+    present+="$host "
+  done < <(grep -oE "$FQDN" <<<"$old" || true)
+  ok 'định dạng: mảng bash ALLOW_HOSTS=("<tên miền>" ...)'
+  for host in $ALLOW; do
+    [[ "$present" == *" $host "* ]] || add+=" \"$host\""
+  done
+  note_extra "$present"
+  if [[ -z "$add" ]]; then
+    ok "đã có đủ hai đích, không sửa"
+    return 0
+  fi
+  new="${old%\)}"
+  new="${new%"${new##*[![:space:]]}"}$add )"
+  if [[ "$dry" == 1 ]]; then
+    note "sẽ sao lưu rồi đổi dòng ALLOW_HOSTS thành:"
+    echo "         + $new"
+    return 0
+  fi
+  content=$(while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" == "$old" ]]; then printf '%s\n' "$new"; else printf '%s\n' "$line"; fi
+  done <"$EGRESS")
+  replace_egress <<<"$content"
+}
 update_egress() {
   check_mode "$EGRESS" "root:root:644 root:root:640 root:root:600 root:soar:640 root:soar:644" || return 0
+  local body
+  body=$(grep -vE '^[[:space:]]*(#.*)?$' "$EGRESS" || true)
+  if [[ "$body" != *$'\n'* && "$body" =~ $ARRAY_RE ]]; then
+    update_array "$body"
+    return 0
+  fi
   local line trimmed host shape="" candidate present=" "
   local -a found
   while IFS= read -r line || [[ -n "$line" ]]; do
@@ -114,7 +165,10 @@ update_egress() {
     trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
     [[ -n "$trimmed" ]] || continue
     mapfile -t found < <(grep -oE "$FQDN" <<<"$trimmed" || true)
-    [[ ${#found[@]} -gt 0 ]] || continue
+    if [[ ${#found[@]} -eq 0 ]]; then # dòng lạ: không đoán cấu trúc file
+      shape="?"
+      break
+    fi
     candidate="${trimmed/"${found[0]}"/@HOST@}"
     if [[ ${#found[@]} -ne 1 || "$trimmed" == *"="* || "$trimmed" == *","* || (-n "$shape" && "$candidate" != "$shape") ]]; then
       shape="?"
@@ -140,26 +194,11 @@ update_egress() {
     note "sẽ sao lưu rồi thêm các dòng:"
     printf '         + %s\n' "${add[@]}"
   else
-    local backup tmp
-    backup="$EGRESS.bak-$(date -u +%Y%m%d-%H%M%S)"
-    cp -p "$EGRESS" "$backup"
-    tmp=$(mktemp "$EGRESS.new.XXXXXX")
-    cp -p "$EGRESS" "$tmp" # giữ chủ và quyền
-    [[ -z "$(tail -c1 "$tmp")" ]] || echo >>"$tmp"
-    printf '%s\n' "${add[@]}" >>"$tmp"
-    mv "$tmp" "$EGRESS"
-    ok "đã thêm ${#add[@]} dòng; bản cũ: $backup (khôi phục: cp -p '$backup' '$EGRESS')"
+    local content
+    content=$(cat "$EGRESS" && { [[ -z "$(tail -c1 "$EGRESS")" ]] || echo; } && printf '%s\n' "${add[@]}")
+    replace_egress <<<"$content"
   fi
-  local others
-  others=$(present_extra "$present")
-  [[ -z "$others" ]] || note "đích khác đang được cho phép sẵn (xem lại có cần không): $others"
-}
-present_extra() {
-  local h out=""
-  for h in $1; do
-    [[ " $ALLOW " == *" $h "* ]] || out+="$h "
-  done
-  echo "$out"
+  note_extra "$present"
 }
 update_egress
 

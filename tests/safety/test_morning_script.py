@@ -88,10 +88,39 @@ def test_follows_the_existing_format_with_a_backup_and_is_idempotent(tmp_path: P
     assert vm.run()[0] == 0 and vm.egress.read_text() == expected and len(vm.backups()) == 1
 
 
+VM5_LINE = 'ALLOW_HOSTS=("api.telegram.org" "api.anthropic.com" )\n'  # the real file on VM5
+
+
+def test_real_vm5_array_format_is_extended_and_stays_valid_bash(tmp_path: Path) -> None:
+    vm = Vm(tmp_path, egress=VM5_LINE)
+    code, out = vm.run("--dry-run")
+    assert code == 0, out
+    assert '+ ALLOW_HOSTS=("api.telegram.org" "api.anthropic.com" "generativelanguage.googleapis.com" )' in out
+    assert vm.egress.read_text() == VM5_LINE and vm.backups() == []
+    assert vm.run()[0] == 0
+    sourced = subprocess.run(
+        ["bash", "-c", f'source "{vm.egress}"; printf "%s\\n" "${{ALLOW_HOSTS[@]}}"'],
+        capture_output=True, text=True, check=True,
+    )
+    assert sourced.stdout.split() == ["api.telegram.org", "api.anthropic.com", "generativelanguage.googleapis.com"]
+    [backup] = vm.backups()
+    assert backup.read_text() == VM5_LINE
+    assert vm.run()[0] == 0 and len(vm.backups()) == 1
+
+
 @pytest.mark.parametrize(
     "existing",
-    ['ALLOW="api.anthropic.com"\n', "a.example.com b.example.com\n", "a.example.com\nallow b.example.com\n",
-     "10.0.0.1 443\n", ""],
+    [
+        'ALLOW_HOSTS=("a.example.com"); rm -rf /tmp/x\n',
+        'ALLOW_HOSTS=("$(id).example.com")\n',
+        'ALLOW_HOSTS=(\n"a.example.com"\n)\n',
+        'ALLOW_HOSTS=("a.example.com")\nOTHER=1\n',
+        'ALLOW="api.anthropic.com"\n',
+        "a.example.com b.example.com\n",
+        "a.example.com\nallow b.example.com\n",
+        "10.0.0.1 443\n",
+        "",
+    ],
 )
 def test_unknown_format_is_never_edited(tmp_path: Path, existing: str) -> None:
     vm = Vm(tmp_path, egress=existing)

@@ -21,6 +21,6 @@
 19. **IP host Windows trên VMnet10 có phải `10.10.10.1`; ai là người duyệt (Telegram user ID, vai trò)?** Đề xuất: kiểm bằng `ipconfig`; bạn là `senior_analyst`. Mặc định: `10.10.10.1` được bảo vệ, danh sách người duyệt rỗng.
 20. **Cho `agy` quyền chạy lệnh đọc để review (allow-rule trong settings của nó)?** Đề xuất: chỉ cho lệnh đọc, bạn tự thêm; không dùng `--dangerously-skip-permissions`. Mặc định: chỉ Codex review.
 21. **Tên model Gemini?** Đề xuất: chọn model bạn có quota và hỗ trợ trả JSON. Mặc định: `TODO(CONFIRM)` → FakeLLM, không gửi gì tới Google.
-22. **Nội dung `/etc/soar/egress.conf` (`cat` trên VM5; không phải bí mật) và thứ đọc nó?** Đề xuất: chạy `morning_vm5.sh --dry-run` rồi gửi mục 2–3. Mặc định: script không sửa nếu dạng lạ.
+22. (Đã có nội dung `egress.conf`; còn cần xem `vm5-egress.sh`) **Nội dung `/etc/soar/egress.conf` (`cat` trên VM5; không phải bí mật) và thứ đọc nó?** Đề xuất: chạy `morning_vm5.sh --dry-run` rồi gửi mục 2–3. Mặc định: script không sửa nếu dạng lạ.
 23. **Cho phép gửi bản chép code (không có bí mật, log SO) cho Codex/Gemini để review bước 1–6?** Lần này lệnh xuất code cho Codex bị từ chối quyền nên Claude không gửi gì. Đề xuất: cho phép review chỉ đọc trước khi bật dịch vụ. Mặc định: không gửi; code chưa có review chéo.
 24. **Alert cũ hơn 6 giờ chỉ ghi audit — đúng ý không?** Đề xuất: giữ. Muốn đổi: `alert_max_age_seconds` (0 = không giới hạn).
