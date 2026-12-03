@@ -1,5 +1,6 @@
 # Tiến độ (mới nhất ở trên)
 ngày giờ | task | ai làm | kết quả | file
+2026-12-03 08:07 | Phase 5 Telegram (FakeTelegram): 9 kiểm tra, token <=64 byte, TTL, chống replay, TC01-TC05 | Claude | đạt: 185 test pass, ruff + mypy --strict soar sạch | soar/telegram, soar/response/state_store.py, config/analysts.yaml
 2026-12-03 08:05 | Phase 4 RAG nội bộ + trích dẫn + test injection | Claude | đạt: 168 test pass (3.10.22), ruff + mypy --strict soar sạch; P@3 1.00, R@3 0.94, ngoài phạm vi rỗng 1/2 | soar/rag, config/rag_sources.yaml, docs/RAG_EVAL.md
 2026-12-03 02:15 | Chạy thật chỉ đọc trên VM5 với SO + đọc bù .gz + qua mốc xoay giờ | Claude | 12 alert sid 2002383 (mục tiêu ghi 3), attacker 10.10.10.10, mất/trùng 0, audit OK; heuristic UC02 không báo; chưa review khác hãng | docs/BAO_CAO_CHAY_THAT.md
 2026-12-03 | Chép + cài offline vào ~/soar-deploy trên VM5, smoke test log giả lập | Claude | đạt (SHA, pip check, CLI --local); chờ xác nhận sudo để đọc key soar_reader | scripts/so_survey.sh

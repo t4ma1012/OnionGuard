@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ class AuditLog:
         self._hmac_key = hmac_key
         self._last_seq = 0
         self._last_hash = _GENESIS_HASH
+        self._lock = threading.Lock()  # one writer at a time inside this process
         self._load_tail()
 
     def _load_tail(self) -> None:
@@ -48,27 +50,28 @@ class AuditLog:
 
     def append(self, event: str, data: dict[str, Any]) -> dict[str, Any]:
         """Append a single chained audit record and fsync to disk."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        seq = self._last_seq + 1
-        ts = datetime.now(UTC).isoformat()
-        prev_hash = self._last_hash
-        body: dict[str, Any] = {
-            "seq": seq,
-            "ts": ts,
-            "event": event,
-            "data": data,
-            "prev_hash": prev_hash,
-        }
-        digest = sha256_hex(prev_hash + canonical_json(body))
-        record: dict[str, Any] = {**body, "hash": digest}
-        line = canonical_json(record) + "\n"
-        with self.path.open("a", encoding="utf-8") as fh:
-            fh.write(line)
-            fh.flush()
-            os.fsync(fh.fileno())
-        self._last_seq = seq
-        self._last_hash = digest
-        return record
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            seq = self._last_seq + 1
+            ts = datetime.now(UTC).isoformat()
+            prev_hash = self._last_hash
+            body: dict[str, Any] = {
+                "seq": seq,
+                "ts": ts,
+                "event": event,
+                "data": data,
+                "prev_hash": prev_hash,
+            }
+            digest = sha256_hex(prev_hash + canonical_json(body))
+            record: dict[str, Any] = {**body, "hash": digest}
+            line = canonical_json(record) + "\n"
+            with self.path.open("a", encoding="utf-8") as fh:
+                fh.write(line)
+                fh.flush()
+                os.fsync(fh.fileno())
+            self._last_seq = seq
+            self._last_hash = digest
+            return record
 
     def checkpoint(self) -> dict[str, Any]:
         """Write an HMAC-signed checkpoint for the latest record to <path>.ckpt."""

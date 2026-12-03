@@ -1,0 +1,7 @@
+# Danh sách người được dùng bot. RỖNG = không ai duyệt được (mặc định an toàn).
+# user_id và chat_id là SỐ; với private chat hai số này thường bằng nhau. role: viewer | analyst | senior_analyst
+# Chỉ senior_analyst được Approve (theo approver_min_role trong policy).
+language: vi
+analysts: []
+# analysts:
+#   - {user_id: 123456789, chat_id: 123456789, role: senior_analyst}

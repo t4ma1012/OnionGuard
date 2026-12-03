@@ -298,6 +298,7 @@ class ActionState(StrEnum):
 
     PENDING = "pending"
     APPROVED = "approved"
+    REJECTED = "rejected"
     EXECUTING = "executing"
     ACTIVE = "active"
     EXPIRED = "expired"
