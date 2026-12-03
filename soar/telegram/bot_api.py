@@ -75,6 +75,10 @@ class BotApiClient:
             raise TelegramError(f"{method}: {code} {description}")
         raise TelegramError(f"{method}: no attempt made")
 
+    async def get_me(self) -> None:
+        """Raise ``TelegramError`` unless Telegram accepts the token."""
+        await self._call("getMe", {})
+
     async def send_message(self, chat_id: int, text: str, buttons: Sequence[Button] = ()) -> int:
         payload: dict[str, Any] = {"chat_id": chat_id, "text": text, "link_preview_options": {"is_disabled": True}}
         if buttons:

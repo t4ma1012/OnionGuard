@@ -25,6 +25,8 @@ SELF="/usr/local/sbin/soar_contain.sh"
 SUDO="/usr/bin/sudo"
 MAX_TTL_MIN=120
 TTL_GRACE_MIN=2                                      # bình thường VM5 gỡ trước; VIC chỉ là lưới an toàn
+LOCK="/run/soar_contain.lock"
+LOCK_WAIT=30
 
 die() { echo "soar_contain: $2" >&2; exit "$1"; }
 
@@ -105,6 +107,11 @@ schedule_ttl() { # gỡ lỗi thì cứ 1 phút thử lại; "remove" thành cô
     --timer-property=AccuracySec=1s "$SELF" remove "$action_id" "$ip"
 }
 
+# add và remove (kể cả do hẹn giờ gọi) không được xen nhau: nếu không, remove có thể hủy hẹn giờ ngay trước
+# khi add chèn rule, để lại rule không bao giờ tự gỡ
+exec 9>"$LOCK" || die 1 "khong mo duoc file khoa"
+flock -w "$LOCK_WAIT" 9 || die 1 "dang co lenh khac chay, thu lai sau"
+
 status=0
 rule_status || status=$?
 [[ "$status" == 0 || "$status" == 3 || "$status" == 4 ]] || die 1 "khong xac dinh duoc trang thai rule"
@@ -115,7 +122,10 @@ case "$verb" in
     ;;
   add)
     [[ "$status" != 4 ]] || die 4 "da co rule mang $tag nhung khac noi dung"
-    [[ "$status" == 3 ]] || exit 0 # đã có đúng rule này: không thêm lần hai, không gia hạn
+    if [[ "$status" == 0 ]]; then # đã có đúng rule: không thêm lần hai, không gia hạn; mất hẹn giờ (reboot) thì hẹn lại
+      "$SYSTEMCTL" is-active --quiet "$timer.timer" || schedule_ttl || die 1 "rule co nhung khong hen duoc gio go"
+      exit 0
+    fi
     schedule_ttl || die 1 "khong hen duoc gio go tren VIC: KHONG them rule"
     "$IPTABLES" -w -I "${rule[@]}" || { cancel_ttl; die 1 "them rule that bai"; }
     rule_status || die 1 "da them nhung khong xac minh duoc rule"

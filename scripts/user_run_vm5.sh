@@ -61,13 +61,28 @@ else
   bad "code hoặc cấu hình trong $APP KHÁC bản ở $SRC"
   stop_here "đồng bộ lại (install_soar_app.md mục 1-2) rồi chạy lại; không đổi gì"
 fi
-if [[ -f "$SECRETS" ]]; then
-  ok "$SECRETS có ($(stat -c '%U:%G:%a' "$SECRETS")), không đọc nội dung"
+if [[ -L "$SECRETS" ]]; then
+  bad "$SECRETS là symlink"
+  stop_here "sửa rồi chạy lại; không đổi gì"
+elif [[ -f "$SECRETS" ]]; then
+  mode=$(stat -c '%U:%G:%a' "$SECRETS")
+  case "$mode" in
+    "root:$SERVICE_USER:640" | "root:$SERVICE_USER:440" | root:root:600 | root:root:400)
+      ok "$SECRETS $mode, không đọc nội dung" ;;
+    *)
+      bad "$SECRETS đang là $mode: người khác có thể đọc hoặc sửa khóa (cần root:$SERVICE_USER:640)"
+      stop_here "sửa chủ/quyền rồi chạy lại; không đổi gì" ;;
+  esac
 else
   bad "$SECRETS không có: dịch vụ sẽ chỉ chạy chế độ dọn dẹp"
 fi
 
 step "2. File unit sắp cài: $UNIT_SRC"
+# kiểm và cài cùng một bản chụp: file nguồn có đổi giữa chừng cũng không lọt
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp "$UNIT_SRC" "$work/soar-app.service"
+UNIT_SRC="$work/soar-app.service"
 before=$failures
 for line in "User=$SERVICE_USER" "Group=$SERVICE_USER" NoNewPrivileges=true ProtectSystem=strict \
   "ReadWritePaths=$WRITABLE" UnsetEnvironment=SOAR_EXECUTOR_LIVE; do
@@ -92,8 +107,10 @@ else
   if [[ -z "$wrong" ]]; then ok "$SERVICE_USER:$SERVICE_USER, nhóm không ghi, người khác không vào"; else
     bad "còn file sai chủ/quyền: $wrong"; fi
 fi
-as_soar .venv/bin/python -B -c "import soar.app" || { bad "user $SERVICE_USER không import được soar.app"; stop_here "không cài unit"; }
-ok "user $SERVICE_USER import được soar.app"
+if [[ "$dry" == 0 ]]; then
+  as_soar .venv/bin/python -B -c "import soar.app" || { bad "user $SERVICE_USER không import được soar.app"; stop_here "không cài unit"; }
+  ok "user $SERVICE_USER import được soar.app"
+fi
 
 step "4. Cài unit"
 if [[ "$dry" == 1 ]]; then
@@ -116,6 +133,9 @@ step "5. Sandbox hiệu lực (kể cả drop-in)"
 echo "  \$ systemctl show $SERVICE -p ProtectSystem -p ReadWritePaths"
 systemctl show "$SERVICE" -p ProtectSystem -p ReadWritePaths | mask
 before=$failures
+dropins=$(prop DropInPaths)
+[[ -z "$dropins" ]] || bad "có drop-in (đổi được User, Exec*, sandbox): $dropins"
+[[ "$(prop User)" == "$SERVICE_USER" && "$(prop Group)" == "$SERVICE_USER" ]] || bad "User/Group hiệu lực không phải $SERVICE_USER"
 writable=$(prop ReadWritePaths)
 for entry in $writable; do
   path="${entry#[-+]}"
@@ -178,7 +198,17 @@ step "9. Audit log"
 if out=$(as_soar .venv/bin/python -B -m soar.common.audit verify "$AUDIT" 2>&1); then ok "chuỗi audit hợp lệ"; else
   bad "audit không hợp lệ:"; tail -3 <<<"$out" | mask; fi
 
-step "10. 15 dòng log cuối"
+step "10. Gemini và Telegram có nhận khóa không (không in khóa)"
+rc=0
+out=$(as_soar .venv/bin/python -B -m soar.smoke_live --check-keys --env-file "$SECRETS" --config config/settings.yaml 2>&1) || rc=$?
+mask <<<"$out"
+case "$rc" in
+  0) ok "cả hai khóa được chấp nhận" ;;
+  1) bad "có khóa bị từ chối hoặc thiếu" ;;
+  *) note "CHƯA xác minh được khóa (mạng, máy chủ bận hoặc user $SERVICE_USER không đọc được file)" ;;
+esac
+
+step "11. 15 dòng log cuối"
 journalctl -u "$SERVICE" --since "@$since" -n 15 --no-pager | mask
 
 echo

@@ -15,6 +15,7 @@ WRAPPER=/usr/local/sbin/soar_contain.sh
 SUDOERS=/etc/sudoers.d/soar-exec
 EXEC_USER=soar-exec
 EXEC_HOME=/home/soar-exec
+MARKER=/etc/soar-exec.installed # uid của user do CHÍNH script này tạo: chỉ đụng/xóa đúng user đó
 IPTABLES=/usr/sbin/iptables
 SYSTEMD_RUN=/usr/bin/systemd-run
 HOSTKEY=/etc/ssh/ssh_host_ed25519_key.pub
@@ -67,34 +68,50 @@ soar_rules() { # lỗi liệt kê KHÔNG được coi là "không có rule"
   grep -E -- '--comment "?SOAR-ACT-' <<<"$all" || true
 }
 
+has_user() { id -u "$EXEC_USER" >/dev/null 2>&1; }
+ours() { [[ -f "$MARKER" ]] && [[ "$(<"$MARKER")" == "$(id -u "$EXEC_USER" 2>/dev/null)" ]]; }
+
 if [[ "$uninstall" == 1 ]]; then
   step "2. Gỡ hoàn toàn"
+  if has_user; then
+    ours || stop_here "user $EXEC_USER không do script này tạo (không khớp $MARKER): không đổi gì"
+  else
+    [[ -f "$MARKER" ]] || stop_here "không có dấu cài đặt $MARKER: script này chưa cài gì, không đổi gì"
+  fi
   rules=$(soar_rules) || stop_here "không liệt kê được iptables"
   if [[ "$dry" == 1 ]]; then
     note "sẽ xóa $EXEC_HOME/.ssh/authorized_keys (VM5 mất quyền vào trước tiên)"
-    note "sẽ dừng timer soar-ttl-* và gỡ các rule SOAR sau (không bao giờ iptables -F):"
+    note "sẽ gỡ các rule SOAR sau bằng chính wrapper (không bao giờ iptables -F), rồi dừng timer soar-ttl-*:"
     sed 's/^/         /' <<<"${rules:-(không có)}"
     note "sẽ xóa $SUDOERS, $WRAPPER và user $EXEC_USER"
     exit 0
   fi
   rm -f "$EXEC_HOME/.ssh/authorized_keys"
   ok "đã thu hồi public key"
-  systemctl stop 'soar-ttl-*.timer' >/dev/null 2>&1 || true
-  systemctl reset-failed 'soar-ttl-*' >/dev/null 2>&1 || true
+  tag_re='SOAR-(ACT-[0-9]{8}-[0-9a-f]{8})'
+  src_re=' -s (10\.10\.10\.[0-9]{1,3})(/32)?( |$)'
   while read -r line; do
     [[ -n "$line" ]] || continue
-    read -r -a words <<<"${line//\"/}"
-    [[ "${words[0]}" == "-A" ]] || continue
-    words[0]="-D"
-    "$IPTABLES" -w "${words[@]}" || bad "không gỡ được: $line"
+    # wrapper chỉ gỡ rule đúng y hệt rule nó tạo, và chỉ hủy hẹn giờ sau khi rule đã mất
+    if [[ "$line" =~ $tag_re ]] && aid="${BASH_REMATCH[1]}" && [[ "$line" =~ $src_re ]]; then
+      rc=0
+      "$WRAPPER" remove "$aid" "${BASH_REMATCH[1]}" >/dev/null 2>&1 || rc=$?
+      [[ "$rc" == 0 || "$rc" == 3 ]] || bad "wrapper không gỡ (rc=$rc), xem rồi gỡ tay: $line"
+    else
+      bad "rule mang nhãn SOAR nhưng không đúng mẫu, xem rồi gỡ tay: $line"
+    fi
   done <<<"$rules"
   left=$(soar_rules) || stop_here "không liệt kê được iptables sau khi gỡ"
   [[ -z "$left" ]] || stop_here "còn rule SOAR, chưa xóa wrapper/user: $left"
   ok "không còn rule SOAR"
+  systemctl stop 'soar-ttl-*.timer' >/dev/null 2>&1 || true
+  systemctl reset-failed 'soar-ttl-*' >/dev/null 2>&1 || true
   rm -f "$SUDOERS" "$WRAPPER"
   ok "đã xóa sudoers và wrapper"
-  if id -u "$EXEC_USER" >/dev/null 2>&1; then userdel -r "$EXEC_USER" 2>/dev/null || bad "userdel $EXEC_USER thất bại"; fi
-  id -u "$EXEC_USER" >/dev/null 2>&1 || ok "không còn user $EXEC_USER"
+  if has_user; then userdel "$EXEC_USER" || stop_here "userdel $EXEC_USER thất bại (còn phiên đang mở?)"; fi
+  rm -rf "$EXEC_HOME"
+  rm -f "$MARKER"
+  ok "không còn user $EXEC_USER và $EXEC_HOME"
   echo
   [[ "$failures" == 0 ]] || stop_here "xem các mục [LỖI]"
   echo "KẾT QUẢ: đã gỡ hoàn toàn."
@@ -107,12 +124,22 @@ step "2. Điều kiện"
 mapfile -t keylines < <(grep -v '^[[:space:]]*$' "$PUBKEY_FILE")
 keyre='^ssh-ed25519 AAAA[A-Za-z0-9+/=]+( [A-Za-z0-9@._:+-]+)*$'
 [[ "${#keylines[@]}" == 1 && "${keylines[0]}" =~ $keyre ]] || stop_here "$PUBKEY_FILE phải là đúng một public key ed25519"
-ok "public key: $(ssh-keygen -lf "$PUBKEY_FILE")"
+fingerprint=$(ssh-keygen -lf "$PUBKEY_FILE") || stop_here "$PUBKEY_FILE không phải public key hợp lệ"
+ok "public key: $fingerprint"
 [[ -x "$SYSTEMD_RUN" ]] || stop_here "không có $SYSTEMD_RUN: VIC không tự gỡ rule được"
 state=$(systemctl is-system-running 2>/dev/null || true)
 [[ "$state" == "running" || "$state" == "degraded" ]] || stop_here "systemd đang '$state'"
 command -v visudo >/dev/null || stop_here "không có visudo"
 ok "systemd ($state), systemd-run, visudo"
+command -v flock >/dev/null || stop_here "không có flock"
+if has_user; then
+  ours || stop_here "user $EXEC_USER đã có nhưng không do script này tạo (không khớp $MARKER): không đụng vào"
+else
+  [[ ! -e "$EXEC_HOME" ]] || stop_here "$EXEC_HOME đã có trong khi user chưa có: xem rồi dọn trước"
+fi
+if command -v netfilter-persistent >/dev/null; then
+  note "VIC có netfilter-persistent: ĐỪNG lưu iptables khi đang có rule SOAR (rule khôi phục sau reboot mất hẹn giờ)"
+fi
 
 if [[ "$dry" == 1 ]]; then
   step "3. (dry-run) sẽ làm"
@@ -140,12 +167,21 @@ cleanup() { # không để rule thử nào ở lại, kể cả khi script bị 
 trap cleanup EXIT
 
 step "3. User $EXEC_USER"
-if id -u "$EXEC_USER" >/dev/null 2>&1; then note "đã có sẵn"; else
-  useradd --create-home --shell /bin/bash "$EXEC_USER"; ok "đã tạo"; fi
+if has_user; then note "đã có từ lần cài trước"; else
+  useradd --create-home --home-dir "$EXEC_HOME" --shell /bin/bash "$EXEC_USER"
+  id -u "$EXEC_USER" >"$MARKER"
+  chmod 644 "$MARKER"
+  ok "đã tạo"
+fi
 passwd -l "$EXEC_USER" >/dev/null
 groups=$(id -nG "$EXEC_USER")
 [[ "$groups" == "$EXEC_USER" ]] || stop_here "$EXEC_USER nằm trong nhóm khác ($groups): bỏ ra rồi chạy lại"
 ok "khóa mật khẩu, không thuộc nhóm nào khác"
+# home thuộc root: chính user này không thay được .ssh, không chèn được .bashrc chạy trước cổng command=
+[[ -d "$EXEC_HOME" && ! -L "$EXEC_HOME" ]] || stop_here "$EXEC_HOME không phải thư mục thật"
+chown -R "root:$EXEC_USER" "$EXEC_HOME"
+chmod -R u=rwX,g=rX,o= "$EXEC_HOME"
+ok "$EXEC_HOME thuộc root, $EXEC_USER chỉ đọc"
 
 step "4. Wrapper $WRAPPER"
 sed "s/^LAB_IFACE=\"CHANGE_ME\"/LAB_IFACE=\"$iface\"/" "$SOURCE" >"$work/wrapper"
@@ -158,7 +194,14 @@ step "5. Sudoers: chỉ đúng wrapper"
 echo "$EXEC_USER ALL=(root) NOPASSWD: $WRAPPER" >"$work/sudoers"
 visudo -cf "$work/sudoers" >/dev/null || stop_here "sudoers sai cú pháp, không cài"
 install -o root -g root -m 440 "$work/sudoers" "$SUDOERS"
-sudo -l -U "$EXEC_USER" | sed 's/^/         /'
+allowed=$(sudo -l -U "$EXEC_USER") || stop_here "không xem được quyền sudo của $EXEC_USER"
+sed 's/^/         /' <<<"$allowed"
+granted=$(awk 'on && NF { sub(/^[ \t]+/, ""); print } /may run the following commands/ { on = 1 }' <<<"$allowed")
+if [[ "$granted" != "(root) NOPASSWD: $WRAPPER" ]]; then
+  rm -f "$EXEC_HOME/.ssh/authorized_keys"
+  stop_here "quyền sudo hiệu lực của $EXEC_USER không chỉ là wrapper (xem /etc/sudoers*); chưa cấp key"
+fi
+ok "quyền sudo duy nhất là wrapper"
 
 step "6. Public key của VM5, bị khóa"
 install -d -o root -g "$EXEC_USER" -m 750 "$EXEC_HOME/.ssh"
@@ -220,4 +263,5 @@ ssh-keygen -lf "$HOSTKEY" | sed 's/^/         /' || bad "không đọc được 
 
 echo
 [[ "$failures" == 0 ]] || stop_here "$failures mục không đạt; gỡ hết bằng: sudo bash user_run_vic.sh --uninstall"
-echo "KẾT QUẢ: đạt. Gỡ hoàn toàn: sudo bash user_run_vic.sh --uninstall"
+note "CHƯA thử đăng nhập SSH thật từ VM5: làm bước đó trong CHECKLIST_CUOI.md phần C"
+echo "KẾT QUẢ: đạt (phần trên VIC). Gỡ hoàn toàn: sudo bash user_run_vic.sh --uninstall"

@@ -1,9 +1,11 @@
 """Live smoke checks of Gemini and Telegram, run by the operator on the SOAR VM.
 
+``--check-keys`` only asks both services whether they accept the keys.
+
 ``--env-file`` is parsed here: only the two allow-listed names are taken, nothing is sourced, and no
 value, token-bearing URL or raw exception is ever printed. ``--llm`` sends a SYNTHETIC alert only.
 
-Exit code: 0 ok · 1 failed · 2 usage or missing secret/config · 3 host unreachable.
+Exit code: 0 ok · 1 failed · 2 usage or missing secret/config · 3 host unreachable or busy.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import secrets
 import sys
 import tempfile
@@ -70,7 +73,10 @@ def _mask(text: str, env: MutableMapping[str, str]) -> str:
 
 
 async def list_models(
-    settings: Settings, env: MutableMapping[str, str], transport: httpx.AsyncBaseTransport | None = None
+    settings: Settings,
+    env: MutableMapping[str, str],
+    transport: httpx.AsyncBaseTransport | None = None,
+    show: bool = True,
 ) -> int:
     key = env.get("GEMINI_API_KEY", "")
     if not key:
@@ -88,19 +94,48 @@ async def list_models(
         return UNREACHABLE
     except httpx.HTTPError as exc:
         print(f"lỗi gọi API: {type(exc).__name__}")
-        return FAILED
+        return UNREACHABLE
     if resp.status_code != 200:
         print(f"HTTP {resp.status_code}: {_mask(resp.text, env)[:300]}")
-        return FAILED
+        busy = resp.status_code == 429 or resp.status_code >= 500  # says nothing about the key
+        return UNREACHABLE if busy else FAILED
     try:
         ids = sorted(str(m["id"]) for m in resp.json()["data"])
     except (ValueError, KeyError, TypeError):
         print("trả lời không đúng dạng danh sách model")
         return FAILED
-    print(f"{len(ids)} model:")
-    for model in ids:
-        print(f"  {model}")
+    if show:
+        print(f"{len(ids)} model:")
+        for model in ids:
+            print(f"  {model}")
     return OK
+
+
+async def check_keys(
+    settings: Settings, env: MutableMapping[str, str], transport: httpx.AsyncBaseTransport | None = None
+) -> int:
+    """0 both accepted · 1 a key is missing or refused · 3 could not tell (network, server busy)."""
+    refused = unknown = False
+    gemini = await list_models(settings, env, transport, show=False)
+    if gemini == OK:
+        print("Gemini: nhận khóa")
+    elif gemini != UNREACHABLE:
+        refused = True
+        print("Gemini: khóa thiếu hoặc bị từ chối")
+    else:
+        unknown = True
+        print("Gemini: chưa xác minh được")
+    try:
+        await BotApiClient(env.get("TELEGRAM_BOT_TOKEN", ""), transport=transport).get_me()
+        print("Telegram: nhận token")
+    except TelegramError as exc:
+        if re.search(r"^getMe: (401|403|404) |does not look like", str(exc)):
+            refused = True
+            print(f"Telegram: token thiếu hoặc bị từ chối ({_mask(str(exc), env)[:200]})")
+        else:
+            unknown = True
+            print(f"Telegram: chưa xác minh được ({_mask(str(exc), env)[:200]})")
+    return FAILED if refused else UNREACHABLE if unknown else OK
 
 
 def synthetic_bundle(key: bytes) -> EvidenceBundle:
@@ -284,6 +319,7 @@ def main(
     what.add_argument("--list-models", action="store_true")
     what.add_argument("--llm", action="store_true")
     what.add_argument("--telegram", action="store_true")
+    what.add_argument("--check-keys", action="store_true")
     args = parser.parse_args(argv)
     if args.model and len(set(args.model)) > 3:
         parser.error("tối đa 3 model")
@@ -298,6 +334,8 @@ def main(
         settings = load_settings(args.config)
         if args.list_models:
             return asyncio.run(list_models(settings, env, transport))
+        if args.check_keys:
+            return asyncio.run(check_keys(settings, env, transport))
         if args.llm:
             return asyncio.run(check_llm(settings, env, args.model or [settings.llm_model], args.budget, transport))
         analysts = args.analysts or settings.analysts_path

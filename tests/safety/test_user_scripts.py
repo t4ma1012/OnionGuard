@@ -74,7 +74,10 @@ class Vm5:
         shutil.copytree(self.app / "soar", src / "soar")
         shutil.copytree(self.app / "config", src / "config")
         (src / "config/analysts.yaml").write_text("analysts: []\n", encoding="utf-8")
-        put(self.app / ".venv/bin", "python", "exit 0")
+        self.key_check = root / "key-check-rc"
+        put(self.app / ".venv/bin", "python", f'''echo "$@" >> {root}/python.log
+[[ " $* " != *" --check-keys "* || ! -f {self.key_check} ]] || exit "$(<{self.key_check})"
+exit 0''')
         (root / "secrets.env").write_text("TELEGRAM_BOT_TOKEN=SECRET-VALUE\n", encoding="utf-8")
         self.unit_dst = root / "installed.service"
         self.unit_dst.write_text("old\n", encoding="utf-8")
@@ -86,6 +89,7 @@ class Vm5:
         for name, value in (
             ("ProtectSystem", "strict"), ("ReadWritePaths", WRITABLE), ("NoNewPrivileges", "yes"),
             ("Environment", "PYTHONUNBUFFERED=1"), ("UnsetEnvironment", "SOAR_EXECUTOR_LIVE"), ("NRestarts", "0"),
+            ("DropInPaths", ""), ("User", "soar"), ("Group", "soar"),
         ):
             (props / name).write_text(value, encoding="utf-8")
         put(bin_dir, "id", "echo 0")
@@ -103,7 +107,8 @@ esac''')
         put(bin_dir, "runuser", 'shift 3\nexec "$@"')
         put(bin_dir, "chown", f'echo "$@" >> {root}/chown.log')
         put(bin_dir, "find", "exit 0")
-        put(bin_dir, "stat", "echo root:soar:640")
+        self.secrets_mode = root / "secrets-mode"
+        put(bin_dir, "stat", f"cat {self.secrets_mode} 2>/dev/null || echo root:soar:640")
         put(bin_dir, "install", 'cp "${@: -2:1}" "${@: -1}"')
         put(bin_dir, "journalctl", f"cat {self.journal}")
         put(bin_dir, "systemd-analyze", "exit 0")
@@ -132,7 +137,7 @@ def test_vm5_dry_run_changes_nothing(tmp_path: Path) -> None:
     vm = Vm5(tmp_path)
     code, out = vm.run("--dry-run")
     assert code == 0 and "dry-run đạt" in out, out
-    assert vm.untouched()
+    assert vm.untouched() and not (vm.root / "python.log").exists()  # nothing owned by soar is even run
 
 
 def test_vm5_install_sets_ownership_and_proves_the_code_is_read_only(tmp_path: Path) -> None:
@@ -196,6 +201,26 @@ def test_vm5_refuses_stale_code_and_a_copy_the_service_user_can_edit(tmp_path: P
     assert vm.run(script=inside)[0] == 2 and vm.untouched()
 
 
+@pytest.mark.parametrize(
+    ("prop", "value"), [("DropInPaths", "/etc/systemd/system/soar-app.service.d/x.conf"), ("User", "root")]
+)
+def test_vm5_refuses_what_a_drop_in_could_change(tmp_path: Path, prop: str, value: str) -> None:
+    vm = Vm5(tmp_path)
+    (vm.props / prop).write_text(value)
+    assert vm.run()[0] == 1 and "restart soar-app" not in vm.systemctl()
+
+
+def test_vm5_refuses_readable_secrets_and_reports_refused_keys(tmp_path: Path) -> None:
+    vm = Vm5(tmp_path / "mode")
+    vm.secrets_mode.write_text("root:soar:644\n")
+    assert vm.run()[0] == 1 and vm.untouched()
+    for rc, code, text in ((1, 1, "khóa bị từ chối"), (3, 0, "CHƯA xác minh được khóa")):
+        vm = Vm5(tmp_path / f"keys{rc}")
+        vm.key_check.write_text(str(rc))
+        got, out = vm.run()
+        assert got == code and text in out, out
+
+
 # --- user_run_vic.sh -----------------------------------------------------------------------------
 
 ADDRS = ("2: ens33    inet 10.10.1.20/24 scope global ens33", "3: ens34    inet 10.10.10.20/24 scope global ens34")
@@ -219,11 +244,13 @@ class Vic:
         put(bin_dir, "ip", "printf '%s\\n' " + " ".join(shlex.quote(a) for a in addrs))
         put(bin_dir, "id", f'''case "$*" in
   -u) echo 0 ;;
-  "-u soar-exec") [[ -f {self.user} ]] ;;
+  "-u soar-exec") [[ -f {self.user} ]] && echo 1001 ;;
   "-nG soar-exec") echo soar-exec ;;
 esac''')
         put(bin_dir, "useradd", f"touch {self.user}; mkdir -p {self.home}")
-        put(bin_dir, "userdel", f"rm -rf {self.user} {self.home}")
+        put(bin_dir, "userdel", f"rm -f {self.user}")
+        put(bin_dir, "chown", f'echo "$@" >> {root}/chown.log')
+        self.marker, self.extra_sudo = root / "installed", root / "extra-sudo"
         put(bin_dir, "passwd", "exit 0")
         put(bin_dir, "visudo", "exit 0")
         put(bin_dir, "sshd", "exit 0")
@@ -232,7 +259,13 @@ esac''')
         put(bin_dir, "install", '''if [[ "$1" == -d ]]; then mkdir -p "${@: -1}"; exit 0; fi
 mode="${@: -3:1}"; rm -f "${@: -1}"; cp "${@: -2:1}" "${@: -1}"; chmod "$mode" "${@: -1}"''')
         put(bin_dir, "runuser", 'shift 3\nexec "$@"')
-        put(bin_dir, "sudo", f'''[[ "$1" == -l ]] && {{ cat {self.sudoers}; exit 0; }}
+        put(bin_dir, "sudo", f'''if [[ "$1" == -l ]]; then
+  printf 'Matching Defaults entries for soar-exec on vic:\\n    env_reset\\n\\n'
+  echo "User soar-exec may run the following commands on vic:"
+  echo "    (root) NOPASSWD: $(awk '{{ print $NF }}' {self.sudoers})"
+  cat {self.extra_sudo} 2>/dev/null
+  exit 0
+fi
 [[ "$1" == -n && "$2" == {self.wrapper} ]] || exit 1
 shift; exec bash "$@"''')
         put(bin_dir, "systemctl", f'''case "$1" in
@@ -246,7 +279,7 @@ esac''')
         put(bin_dir, "sleep", f'echo x >> {root}/slept\n[[ $(wc -l < {root}/slept) -lt 3 ]] || {{ {fire}; }}\nexit 0')
         self.script = bundle / "user_run_vic.sh"
         self.script.write_text(rewrite(Path("scripts/user_run_vic.sh").read_text(encoding="utf-8"), {
-            "WRAPPER": self.wrapper, "SUDOERS": self.sudoers, "EXEC_HOME": self.home,
+            "WRAPPER": self.wrapper, "SUDOERS": self.sudoers, "EXEC_HOME": self.home, "MARKER": self.marker,
             "IPTABLES": self.victim.state.parent / "iptables", "SYSTEMD_RUN": self.victim.state.parent / "systemd-run",
             "HOSTKEY": root / "hostkey.pub", "TTL_WAIT": 60,
         }, bin_dir), encoding="utf-8")
@@ -288,6 +321,7 @@ def test_vic_install_tests_itself_then_uninstalls_completely(tmp_path: Path) -> 
     code, out = vic.run("--uninstall")
     assert code == 0 and "đã gỡ hoàn toàn" in out, out
     assert vic.victim.rules() == [keep] and vic.victim.timers() == [] and vic.untouched()
+    assert not vic.home.exists() and not vic.marker.exists()
 
 
 def test_vic_reports_a_failed_self_removal_and_leaves_no_test_rule(tmp_path: Path) -> None:
@@ -295,3 +329,45 @@ def test_vic_reports_a_failed_self_removal_and_leaves_no_test_rule(tmp_path: Pat
     code, out = vic.run()
     assert code == 1 and "KHÔNG tự gỡ" in out, out
     assert vic.victim.rules() == []
+
+
+def test_vic_locks_the_home_and_a_second_run_is_allowed(tmp_path: Path) -> None:
+    vic = Vic(tmp_path)
+    assert vic.run()[0] == 0
+    assert f"-R root:soar-exec {vic.home}" in (tmp_path / "chown.log").read_text()
+    assert vic.home.stat().st_mode & 0o777 == 0o750
+    assert vic.run()[0] == 0
+
+
+def test_vic_never_touches_an_account_it_did_not_create(tmp_path: Path) -> None:
+    vic = Vic(tmp_path)
+    vic.user.touch()
+    (vic.home / ".ssh").mkdir(parents=True)
+    (vic.home / ".ssh/authorized_keys").write_text("someone else's key\n")
+    for args in ((), ("--dry-run",), ("--uninstall",)):
+        code, out = vic.run(*args)
+        assert code == 1 and "không do script này tạo" in out, out
+    assert vic.user.exists() and (vic.home / ".ssh/authorized_keys").exists() and not vic.wrapper.exists()
+    vic.user.unlink()
+    shutil.rmtree(vic.home)
+    code, out = vic.run("--uninstall")
+    assert code == 1 and "chưa cài gì" in out, out
+
+
+def test_vic_gives_no_key_when_the_account_may_sudo_more(tmp_path: Path) -> None:
+    vic = Vic(tmp_path)
+    vic.extra_sudo.write_text("    (ALL) NOPASSWD: /usr/bin/id\n")
+    code, out = vic.run()
+    assert code == 1 and "không chỉ là wrapper" in out, out
+    assert not (vic.home / ".ssh/authorized_keys").exists() and vic.victim.rules() == []
+
+
+def test_vic_uninstall_leaves_a_rule_it_cannot_match_and_its_timer(tmp_path: Path) -> None:
+    vic = Vic(tmp_path)
+    assert vic.run()[0] == 0
+    assert subprocess.run(["bash", str(vic.wrapper), "add", AID, "10.10.10.10", "30"]).returncode == 0
+    odd = "INPUT -s 10.10.10.77 -p tcp -m comment --comment SOAR-ACT-20261203-ffffffff -j DROP"
+    vic.victim.state.write_text(vic.victim.state.read_text() + odd + "\n", encoding="utf-8")
+    code, out = vic.run("--uninstall")
+    assert code == 1 and "chưa xóa wrapper/user" in out, out
+    assert vic.victim.rules() == [odd] and vic.wrapper.exists() and vic.user.exists()

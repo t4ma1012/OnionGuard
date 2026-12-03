@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -589,6 +590,51 @@ def test_no_expiry_means_no_rule_and_removal_cancels_the_timer(tmp_path: Path) -
     assert victim.sh("add", AID, "10.10.10.10", "30")[0] == 0
     victim.state.write_text("", encoding="utf-8")  # rule gone some other way: the timer must not linger
     assert victim.sh("remove", AID, "10.10.10.10")[0] == 3 and victim.timers() == []
+
+
+def test_remove_racing_an_add_never_leaves_a_rule_without_expiry(tmp_path: Path) -> None:
+    victim = FakeVictim(tmp_path)
+    systemd_run = tmp_path / "systemd-run"
+    racer = f'(bash "{victim.script}" remove {AID} 10.10.10.10; touch "{tmp_path}/raced") 9>&- >/dev/null 2>&1 &'
+    systemd_run.write_text(systemd_run.read_text() + f"{racer}\nsleep 1\n", encoding="utf-8")
+    victim.sh("add", AID, "10.10.10.10", "30")
+    for _ in range(100):
+        if (tmp_path / "raced").exists():
+            break
+        time.sleep(0.1)
+    assert (tmp_path / "raced").exists()
+    assert not victim.rules() or victim.timers()  # a DROP without a timer would never expire on the victim
+
+
+def test_add_schedules_the_expiry_again_when_a_reboot_lost_it(tmp_path: Path) -> None:
+    victim = FakeVictim(tmp_path)
+    assert victim.sh("add", AID, "10.10.10.10", "30")[0] == 0
+    victim.timer_file.write_text("", encoding="utf-8")
+    assert victim.sh("add", AID, "10.10.10.10", "30")[0] == 0
+    assert len(victim.rules()) == 1 and len(victim.timers()) == 1
+
+
+async def test_failed_rollback_closes_only_once_the_victim_says_the_rule_is_gone(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.activate()
+    env.victim.unreachable = True
+    env.clock.now += timedelta(minutes=31)
+    for _ in range(40):
+        await env.flow.reconcile()
+        env.clock.now += timedelta(minutes=20)
+        if env.get(action).state != ActionState.ACTIVE:
+            break
+    env.victim.unreachable = False
+    calls = len(env.victim.calls)
+    await env.flow.reconcile()
+    await env.flow.reconcile()  # at once again: asked sparingly
+    assert env.get(action).state == ActionState.NEEDS_REVIEW
+    assert [c[0] for c in env.victim.calls[calls:]] == ["check"]  # never another remove on its own
+    assert env.victim.fire_timers() == [0]
+    env.clock.now += timedelta(minutes=11)
+    await env.flow.reconcile()
+    assert env.get(action).state == ActionState.ROLLED_BACK
 
 
 @pytest.mark.parametrize(("minutes", "expected"), [(30, ActionState.NEEDS_REVIEW), (33, ActionState.ROLLED_BACK)])

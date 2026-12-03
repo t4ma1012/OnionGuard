@@ -23,6 +23,9 @@ from soar.response.state_store import StoredAction
 NOT_LIVE = "real action but executor is in dry-run; check the victim by hand"
 # An "add" sent just before a crash may still land; must stay well above the SSH timeout.
 APPLY_GRACE = timedelta(seconds=120)
+ROLLBACK_FAILED = "rollback failed"
+# After giving up on a rollback, keep asking the victim (never remove): its own timer may finish the job.
+RECHECK_FAILED = timedelta(minutes=10)
 # The victim removes a rule itself 2 minutes after our expiry; past this, a missing rule is expected.
 VICTIM_TTL_SLACK = timedelta(seconds=60)
 
@@ -47,6 +50,10 @@ class Reconciler:
                 for a in ex.store.list(ActionState.NEEDS_REVIEW):
                     if a.last_error == NOT_LIVE or (a.last_error == APPLIED_UNCONFIRMED and self._due(a)):
                         ex.move(a.action_id, a.state, "review_resumed", state=ActionState.ACTIVE, last_error=None)
+                    elif (a.last_error or "").startswith(ROLLBACK_FAILED):
+                        closed = await self._close_if_gone(a)
+                        if closed.state != a.state:
+                            changed.append(closed)
             states = [ActionState.EXECUTING, ActionState.ACTIVE]
             if not cleanup_only:
                 states = [ActionState.PENDING, ActionState.APPROVED, *states]
@@ -65,6 +72,21 @@ class Reconciler:
 
     def _due(self, a: StoredAction) -> bool:
         return a.expires_at is None or self.executor.clock() >= a.expires_at
+
+    async def _close_if_gone(self, a: StoredAction) -> StoredAction:
+        """An open review would block new proposals for this address long after the rule has gone."""
+        ex = self.executor
+        if a.next_retry_at is not None and ex.clock() < a.next_retry_at:
+            return a
+        try:
+            status: RuleStatus | None = await ex.status(a)
+        except Exception:  # still unreachable or a broken record: stays with the human
+            status = None
+        if status == RuleStatus.ABSENT:
+            return ex.move(a.action_id, a.state, "action_rolled_back", state=ActionState.ROLLED_BACK,
+                           last_error="gone from the victim after rollback had failed (its own timer or by hand)")
+        ex.store.transition(a.action_id, a.state, next_retry_at=ex.clock() + RECHECK_FAILED)
+        return a
 
     async def _reconcile(self, a: StoredAction) -> StoredAction:
         ex, now = self.executor, self.executor.clock()
@@ -156,7 +178,7 @@ class Reconciler:
                 a = ex.move(a.action_id, a.state, "rollback_attempt", rollback_attempts=a.rollback_attempts + 1)
             error = str(exc)
         if a.rollback_attempts >= ex.settings.rollback_max_attempts:
-            return self._review(a, f"rollback failed {a.rollback_attempts} times: {error}")
+            return self._review(a, f"{ROLLBACK_FAILED} {a.rollback_attempts} times: {error}")
         delay = timedelta(seconds=ex.settings.rollback_retry_base_seconds * 2 ** max(0, a.rollback_attempts - 1))
         return ex.move(a.action_id, a.state, "rollback_retry_scheduled", next_retry_at=now + delay,
                        last_error=error)

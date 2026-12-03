@@ -40,6 +40,7 @@ echo "$unit $delay $*" >> "$TIMERS"
 """
 _SYSTEMCTL = r"""#!/usr/bin/env bash
 TIMERS="@TIMERS@"; touch "$TIMERS"
+[[ "$1" == "is-active" ]] && { unit="${@: -1}"; grep -q "^${unit%.timer} " "$TIMERS"; exit; }
 [[ "$1" == "stop" ]] && sed -i "/^${2%.timer} /d" "$TIMERS"
 exit 0
 """
@@ -71,6 +72,7 @@ class FakeVictim:
             ('SYSTEMD_RUN="/usr/bin/systemd-run"', f'SYSTEMD_RUN="{systemd_run}"'),
             ('SYSTEMCTL="/usr/bin/systemctl"', f'SYSTEMCTL="{systemctl}"'),
             ('SUDO="/usr/bin/sudo"', f'SUDO="{sudo}"'),
+            ('LOCK="/run/soar_contain.lock"', f'LOCK="{root}/lock"'),
         ):
             assert old in source
             source = source.replace(old, new)

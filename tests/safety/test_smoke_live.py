@@ -188,3 +188,24 @@ def test_telegram_check_beside_a_running_service_never_reads_updates(
     methods = [method for method, _body in server.calls]
     assert "getUpdates" not in methods and ("editMessageText" in methods) == (code == 0)
     assert TOKEN not in "".join(capsys.readouterr())
+
+
+@pytest.mark.parametrize(
+    ("gemini", "telegram", "code"),
+    [
+        (200, 200, 0), (400, 200, 1), (200, 401, 1), (503, 200, 3), (429, 200, 3), (200, 502, 3), (503, 401, 1),
+    ],
+)
+def test_check_keys_tells_a_refused_key_from_a_busy_server(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], gemini: int, telegram: int, code: int
+) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.telegram.org":
+            assert request.url.path.endswith("/getMe")
+            body = {"ok": True, "result": {}} if telegram == 200 else {"ok": False, "error_code": telegram}
+            return httpx.Response(telegram, json=body)
+        return httpx.Response(gemini, json={"data": [{"id": "m"}]} if gemini == 200 else {"error": KEY})
+
+    assert smoke_live.main(args(tmp_path, "--check-keys"), {}, httpx.MockTransport(handle)) == code
+    out = "".join(capsys.readouterr())
+    assert KEY not in out and TOKEN not in out
