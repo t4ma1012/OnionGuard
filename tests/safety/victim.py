@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -58,7 +59,9 @@ class FakeVictim:
         systemd_run, systemctl = root / "systemd-run", root / "systemctl"
         systemd_run.write_text(_SYSTEMD_RUN.replace("@TIMERS@", str(self.timer_file)), encoding="utf-8")
         systemctl.write_text(_SYSTEMCTL.replace("@TIMERS@", str(self.timer_file)), encoding="utf-8")
-        for program in (iptables, ip, systemd_run, systemctl):
+        sudo = root / "sudo"
+        sudo.write_text(f'#!/usr/bin/env bash\nshift 2\nexec bash "{root}/soar_contain.sh" "$@"\n', encoding="utf-8")
+        for program in (iptables, ip, systemd_run, systemctl, sudo):
             program.chmod(0o755)
         source = Path("scripts/soar_contain.sh").read_text(encoding="utf-8")
         for old, new in (
@@ -67,6 +70,7 @@ class FakeVictim:
             ('IP_CMD="ip"', f'IP_CMD="{ip}"'),
             ('SYSTEMD_RUN="/usr/bin/systemd-run"', f'SYSTEMD_RUN="{systemd_run}"'),
             ('SYSTEMCTL="/usr/bin/systemctl"', f'SYSTEMCTL="{systemctl}"'),
+            ('SUDO="/usr/bin/sudo"', f'SUDO="{sudo}"'),
         ):
             assert old in source
             source = source.replace(old, new)
@@ -92,6 +96,11 @@ class FakeVictim:
         if args[0] in self.drop_reply_for:
             raise VictimUnreachable("simulated: connection lost after the command ran")
         return result
+
+    def gate(self, original_command: str) -> int:
+        """What sshd does for a key locked with command=: the client's wish arrives only in the environment."""
+        env = {**os.environ, "SSH_ORIGINAL_COMMAND": original_command}
+        return subprocess.run(["bash", str(self.script), "gate"], env=env, capture_output=True, timeout=30).returncode
 
     def timers(self) -> list[list[str]]:
         """``[unit, delay, script, verb, action_id, ip]`` for every pending expiry timer."""

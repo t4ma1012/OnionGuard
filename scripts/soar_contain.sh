@@ -5,6 +5,7 @@
 #   soar_contain.sh add <ACT-YYYYMMDD-xxxxxxxx> <ip> <số phút 1..120>
 #   soar_contain.sh remove|check <ACT-YYYYMMDD-xxxxxxxx> <ip>
 #   soar_contain.sh list
+#   soar_contain.sh gate     # command= trong authorized_keys: chỉ chuyển "sudo -n <script này> <lệnh trên>"
 #
 # Mỗi rule có hạn NGAY TRÊN VIC: trước khi thêm rule, một systemd timer tạm (soar-ttl-<action_id>) được hẹn
 # gỡ nó sau <số phút> + 2, kể cả khi VM5 đã chết. Không hẹn được thì KHÔNG thêm rule.
@@ -21,10 +22,23 @@ IP_CMD="ip"
 SYSTEMD_RUN="/usr/bin/systemd-run"
 SYSTEMCTL="/usr/bin/systemctl"
 SELF="/usr/local/sbin/soar_contain.sh"
+SUDO="/usr/bin/sudo"
 MAX_TTL_MIN=120
 TTL_GRACE_MIN=2                                      # bình thường VM5 gỡ trước; VIC chỉ là lưới an toàn
 
 die() { echo "soar_contain: $2" >&2; exit "$1"; }
+
+# Chạy bằng soar-exec (chưa phải root), do sshd ép qua command=. Không eval, không shell: tách theo khoảng
+# trắng, đòi đúng tiền tố, rồi bản chạy bằng root kiểm tra lại từng tham số.
+if [[ "${1:-}" == "gate" ]]; then
+  [[ $# -eq 1 ]] || die 2 "gate khong nhan tham so"
+  original="${SSH_ORIGINAL_COMMAND:-}"
+  [[ "$original" != *$'\n'* ]] || die 2 "lenh khong duoc phep"
+  read -r -a words <<<"$original" || true
+  [[ "${#words[@]}" -ge 4 && "${#words[@]}" -le 7 && "${words[0]}" == "sudo" && "${words[1]}" == "-n" \
+    && "${words[2]}" == "$SELF" && "${words[3]}" =~ ^(add|remove|check|list)$ ]] || die 2 "lenh khong duoc phep"
+  exec "$SUDO" -n "$SELF" "${words[@]:3}"
+fi
 
 check_iface() {
   [[ "$LAB_IFACE" =~ ^[a-zA-Z0-9._-]{1,15}$ && "$LAB_IFACE" != "CHANGE_ME" && "$LAB_IFACE" != "lo" ]] \

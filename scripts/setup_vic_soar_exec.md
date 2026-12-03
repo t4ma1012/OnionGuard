@@ -2,6 +2,9 @@
 
 Claude **không** chạy bất kỳ lệnh nào dưới đây, không SSH vào VIC, không chặn IP nào.
 
+**Cách nhanh:** `scripts/user_run_vic.sh` làm mục 1–5, 7 (từ phía VIC) và 8 bằng một lệnh, xem
+`docs/CHECKLIST_CUOI.md` phần C. Dưới đây là cách làm tay và giải thích.
+
 Mục tiêu: VM5 SSH vào VIC (qua mạng quản trị `10.10.1.20`) bằng key, và **chỉ** chạy được đúng một script
 chặn/gỡ một IP lab trên card mạng lab của VIC. Đây là *endpoint containment* (chặn tại chính máy nạn nhân),
 không phải chặn ở tầng mạng.
@@ -72,12 +75,14 @@ Trên VIC (dán dòng vừa xem vào chỗ `<PUBKEY>`):
 
 ```bash
 sudo install -d -o soar-exec -g soar-exec -m 0700 /home/soar-exec/.ssh
-echo 'from="10.10.1.30",restrict <PUBKEY>' | sudo tee /home/soar-exec/.ssh/authorized_keys >/dev/null
-sudo chown soar-exec:soar-exec /home/soar-exec/.ssh/authorized_keys
-sudo chmod 600 /home/soar-exec/.ssh/authorized_keys
+echo 'from="10.10.1.30",command="/usr/local/sbin/soar_contain.sh gate",restrict,no-pty <PUBKEY>' \
+  | sudo tee /home/soar-exec/.ssh/authorized_keys >/dev/null
+sudo chown -R root:soar-exec /home/soar-exec/.ssh
+sudo chmod 750 /home/soar-exec/.ssh && sudo chmod 640 /home/soar-exec/.ssh/authorized_keys
 ```
 
-`from=` chỉ nhận kết nối từ VM5; `restrict` tắt port-forwarding, terminal, agent.
+`from=` chỉ nhận kết nối từ VM5; `command=` ép mọi phiên đi qua cổng kiểm tra của wrapper (chỉ chuyển đúng
+`sudo -n /usr/local/sbin/soar_contain.sh add|remove|check|list ...`); `restrict`, `no-pty` tắt forwarding và terminal.
 
 ## 6. Cho VM5 tin host key của VIC (không tự chấp nhận mù)
 
@@ -136,13 +141,15 @@ Kiểm tra quyền tối thiểu (phải bị từ chối):
 
 ```bash
 sudo -u soar ssh -i /etc/soar/keys/soar_exec -o UserKnownHostsFile=/etc/soar/known_hosts \
-  soar-exec@10.10.1.20 "sudo -n /usr/sbin/iptables -L"     # sudo: a password is required
+  soar-exec@10.10.1.20 "sudo -n /usr/sbin/iptables -L"     # soar_contain: lenh khong duoc phep (rc=2)
 ```
 
 Sau bước `add`, trên VIC: `sudo iptables -S INPUT` thấy một rule `-i <card lab> ... --comment SOAR-ACT-...`,
 và SSH quản trị VM5 → VIC vẫn vào được.
 
 ## 8. Gỡ hoàn toàn (trên VIC)
+
+Một lệnh: `sudo bash user_run_vic.sh --uninstall`. Làm tay:
 
 ```bash
 # 0) dừng mọi timer hạn dùng của SOAR

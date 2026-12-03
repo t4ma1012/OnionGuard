@@ -1,79 +1,83 @@
-# Cài và gỡ dịch vụ `soar-app` trên VM5 (BẠN chạy, cần sudo)
+# Cài, cập nhật và gỡ dịch vụ `soar-app` trên VM5
 
-Claude chưa chạy lệnh nào dưới đây. Unit chưa được thử trên VM5.
+Lệnh gõ theo thứ tự cho lần cài hiện tại: `docs/CHECKLIST_CUOI.md`.
 
 Dịch vụ chạy `python -m soar.app`: đọc log SO → triage → Telegram → policy → executor → reconciler.
 **Executor mặc định DRY-RUN**: không rule nào được áp trên VIC.
 
-## 1. Chép code mới sang VM5
+## Chủ và quyền (từ 2026-12-03)
 
-Trong WSL, thư mục dự án (không cần sudo; không có bí mật nào trong gói):
+| Nơi | Chủ:nhóm | Quyền |
+|---|---|---|
+| `/opt/soar/app` | `soar:soar` | thư mục 750, file `u=rwX,g=rX,o=` |
+| `/etc/soar`, `/var/lib/soar`, `/var/log/soar` | giữ nguyên | không script nào đổi |
+
+Cập nhật code chỉ cần `sudo -u soar`, không cần root. **Dịch vụ đang chạy không sửa được code của nó** nhờ
+`ProtectSystem=strict` và `ReadWritePaths=/var/lib/soar /var/log/soar` (đừng thêm `/opt/soar/app`).
+Tiến trình khác chạy bằng user `soar` ở **ngoài** dịch vụ thì sửa được.
+
+## 1. Chép code mới sang VM5 (trong WSL, thư mục dự án)
+
+Chỉ gửi những gì đã commit; không có bí mật nào trong gói.
 
 ```bash
-tar --exclude=__pycache__ --exclude=config/analysts.yaml -cf - soar config scripts docs/spec docs/DECISIONS.md requirements.lock \
+git archive --format=tar HEAD soar config scripts docs/spec docs/DECISIONS.md requirements.lock \
   | ssh lab-vm5-ai-soar 'rm -rf ~/soar-deploy/new && mkdir -p ~/soar-deploy/new && tar -xf - -C ~/soar-deploy/new'
 ```
 
-Không cần wheel mới: dùng lại `/opt/soar/app/.venv` đã cài. Sau bước 2, thư mục code thuộc `root`, nên từ giờ cập nhật
-theo file này (lệnh `sudo -u soar tar` trong `deploy_vm5.md` bước 2 sẽ không ghi được nữa).
+Không cần wheel mới: dùng lại `/opt/soar/app/.venv`.
 
-## 2. Đặt vào /opt/soar/app (trên VM5)
+## 2. Đưa vào /opt/soar/app (trên VM5, không cần root)
 
-Nên chụp snapshot VM5 trước.
-
-```bash
-sudo systemctl stop soar-app 2>/dev/null || true
-# giữ lại cấu hình bạn đã sửa trên VM5 (nếu có)
-[ -d /opt/soar/app/config ] && sudo cp -a /opt/soar/app/config ~/soar-config.bak-$(date +%Y%m%d-%H%M%S)
-cd ~/soar-deploy/new
-sudo cp -r soar config scripts docs requirements.lock /opt/soar/app/
-# dịch vụ chỉ được ĐỌC code và cấu hình (nhất là danh sách người duyệt)
-sudo chown -R root:soar /opt/soar/app/soar /opt/soar/app/config /opt/soar/app/docs /opt/soar/app/scripts
-sudo chmod -R u=rwX,g=rX,o= /opt/soar/app/soar /opt/soar/app/config /opt/soar/app/docs /opt/soar/app/scripts
-sudo chown -R root:soar /opt/soar/app/.venv && sudo chmod -R u=rwX,g=rX,o= /opt/soar/app/.venv
-sudo chown root:soar /opt/soar/app /opt/soar && sudo chmod 750 /opt/soar/app /opt/soar
-sudo install -d -o soar -g soar -m 750 /var/lib/soar/app /var/log/soar
-```
-
-## 3. Điền cấu hình (trên VM5)
+`config/analysts.yaml` trên VM5 (danh sách người duyệt) được giữ nguyên.
 
 ```bash
-sudoedit /opt/soar/app/config/settings.yaml      # llm_model: "<tên model Gemini của bạn>"
-sudoedit /opt/soar/app/config/analysts.yaml      # user_id, chat_id, role: senior_analyst
+stage=$(mktemp -d /tmp/soar-stage.XXXXXX) && cp -r ~/soar-deploy/new/. "$stage"/ && chmod -R u=rwX,go=rX "$stage"
+cd /
+opts="-a --delete --no-owner --no-group --chmod=u=rwX,g=rX,o= --exclude=__pycache__"
+for d in soar scripts docs; do sudo -u soar rsync $opts "$stage/$d/" "/opt/soar/app/$d/"; done
+sudo -u soar rsync $opts --exclude=analysts.yaml "$stage/config/" /opt/soar/app/config/
+sudo -u soar install -m 640 "$stage/requirements.lock" /opt/soar/app/requirements.lock
+rm -rf "$stage"
 ```
 
-Sau `sudoedit`, kiểm tra quyền vẫn là `root:soar`. Mỗi người duyệt phải bấm **Start** với bot một lần,
-nếu không Telegram không cho bot nhắn trước.
+## 3. Cấu hình
 
-## 4. Cài unit và chạy
+`settings.yaml`: sửa trong repo rồi làm lại mục 1–2 (sửa trên VM5 sẽ bị ghi đè).
+Người duyệt: `sudo -u soar nano /opt/soar/app/config/analysts.yaml` (`user_id`, `chat_id`, `role: senior_analyst`).
+Mỗi người duyệt phải bấm **Start** với bot một lần.
+
+## 4. Cài unit và chạy (cần root, một lệnh)
 
 ```bash
-sudo install -o root -g root -m 644 /opt/soar/app/scripts/soar-app.service /etc/systemd/system/soar-app.service
-sudo systemd-analyze verify /etc/systemd/system/soar-app.service
-sudo systemctl daemon-reload
-sudo systemctl start soar-app
-sudo journalctl -u soar-app -n 30 --no-pager
+sudo bash ~/soar-deploy/new/scripts/user_run_vm5.sh --dry-run
+sudo bash ~/soar-deploy/new/scripts/user_run_vm5.sh
 ```
 
-Dòng đầu phải có: `LLM=openai_compat:<model>; Telegram=on; analysts=1; executor=DRY-RUN`.
+Mỗi lần chạy, script áp lại chủ/quyền ở bảng trên, kiểm file unit, cài, `daemon-reload`, in
+`systemctl show soar-app -p ProtectSystem -p ReadWritePaths`, **báo lỗi nếu `/opt/soar/app` nằm trong
+`ReadWritePaths`**, rồi `enable`, `restart`, kiểm dòng khởi động, audit và log. Nó chạy từ `~/soar-deploy/new`
+(từ chối chạy bản nằm trong `/opt/soar/app`) và từ chối nếu code đã cài khác bản đó.
 
-| Thấy | Nghĩa là |
+| Thấy trong log | Nghĩa là |
 |---|---|
-| `LLM=FakeLLM (llm_model chưa được điền)` | chưa sửa `llm_model` |
+| `LLM=FakeLLM (llm_model chưa được điền)` | chưa điền `llm_model` |
 | `CHẾ ĐỘ DỌN DẸP (thiếu ... / ... sai dạng)` | file bí mật thiếu hoặc hỏng, xem "Chế độ dọn dẹp" bên dưới |
 | `telegram_delivery_failed ... chat not found` | người duyệt chưa bấm Start, hoặc `chat_id` sai |
+| `loop_error loop=telegram ... ConnectError` | firewall chưa cho IP mới của Telegram (làm mới mỗi 10 phút) |
 | `loop_error loop=ingest` | không đọc được SO (mạng, key, known_hosts) |
 
-Ổn thì cho chạy cùng máy: `sudo systemctl enable soar-app`.
-
-Alert cũ hơn 6 giờ chỉ ghi audit. Muốn thấy tin duyệt: chạy lại tấn công trên Kali **sau** khi dịch vụ đã chạy;
+Alert cũ hơn 6 giờ chỉ ghi audit. Muốn thấy tin duyệt: tấn công thử **sau** khi dịch vụ đã chạy;
 alert được xử lý sau khoảng 5 phút (`zeek_delay_seconds`).
 
 Kiểm tra audit (trên VM5):
 
 ```bash
-sudo -u soar sh -c 'cd /opt/soar/app && .venv/bin/python -m soar.common.audit verify /var/log/soar/audit.jsonl'
+sudo -u soar sh -c 'cd /opt/soar/app && .venv/bin/python -B -m soar.common.audit verify /var/log/soar/audit.jsonl'
 ```
+
+Đang chạy dịch vụ mà muốn thử Telegram: `soar.smoke_live --telegram --service-audit /var/log/soar/audit.jsonl`
+(không có `--service-audit` thì hai bên giành `getUpdates` và lỗi).
 
 ### Chế độ dọn dẹp
 
@@ -88,7 +92,8 @@ Sửa file bí mật xong: `sudo systemctl restart soar-app`.
 
 ## 5. Bật chế độ chặn thật (chỉ khi bạn quyết)
 
-Điều kiện: đã làm `setup_vic_soar_exec.md` và thử bằng IP giả; đã chạy dry-run ổn trên lab.
+Điều kiện: đã chạy `user_run_vic.sh` đạt trên VIC; đã chạy dry-run ổn trên lab. `user_run_vm5.sh` **từ chối** khi
+có drop-in bật LIVE: muốn cài lại thì tắt LIVE trước.
 
 ```bash
 sudo systemctl edit soar-app

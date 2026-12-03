@@ -28,3 +28,7 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | Giới hạn: action `needs_review` chặn đề xuất mới cho cùng IP, chưa có lệnh đóng; chưa xoay vòng file audit | `soar/response/state_store.py` | làm sau | Chưa làm |
 | Timer hết hạn trên VIC thật (`systemd-run` do root gọi, tự gỡ khi VM5 chết) | `scripts/soar_contain.sh` | `setup_vic_soar_exec.md` mục 7, bài thử tự gỡ | Chưa xác minh (mới thử cú pháp bằng timer user trên WSL) |
 | Chế độ dọn dẹp chạy dưới systemd trên VM5 khi thiếu file bí mật | `soar/app.py`, `scripts/soar-app.service` | đổi tên tạm file bí mật, restart, xem journal | Chưa xác minh |
+| `user_run_vm5.sh`, `user_run_vic.sh` trên máy thật (mới chạy với lệnh hệ thống giả lập) | `scripts/` | chạy `--dry-run` rồi chạy thật theo `CHECKLIST_CUOI.md` | Chưa xác minh |
+| Khóa `command=` qua sshd thật và `restrict` trên phiên bản OpenSSH của VIC | `scripts/user_run_vic.sh` | `CHECKLIST_CUOI.md` C6, C7 | Chưa xác minh |
+| `getUpdates: ConnectError` kéo dài khoảng 10 phút (17:08–17:19 ngày 2026-12-03); nghi firewall theo IP chậm làm mới khi Telegram đổi IP | `vm5-egress` | so IP phân giải với bộ nftables lúc lỗi (cần root) | Giả thuyết, chưa kiểm |
+
