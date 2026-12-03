@@ -5,19 +5,20 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import json
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from fixtures.build import build_lab_verified_tree
+from fixtures.build import append_lines, build_lab_verified_tree
 from fixtures.scenarios import BASE, KEY, settings_for
 from soar.app import FAKE_NOTE, App
 from soar.common.audit import verify_chain
 from soar.common.config import Settings
-from soar.common.models import ActionState
+from soar.common.models import ActionState, EvidenceBundle
 from soar.integration.transport import LocalFileTransport
 from soar.response.state_store import ActionStore, StoredAction
 from soar.telegram.callbacks import OPS, AnalystsFile
@@ -423,3 +424,27 @@ async def test_a_failed_action_rings_the_phone_once(tmp_path: Path) -> None:
     app.flow.store.conn.execute("UPDATE actions SET state = ? WHERE action_id = ?", ("failed", action.action_id))
     await rig.cycle(3)
     assert len(alarms(rig, "THẤT BẠI", "Không lệnh chặn nào được gửi")) == 1 and not alarms(rig, "CHƯA bị chặn")
+
+
+async def test_a_burst_of_the_same_warning_asks_the_llm_once_and_says_how_many(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    [eve] = (tmp_path / "nsm" / "suricata").glob("eve-*.json")
+    first = json.loads(eve.read_text(encoding="utf-8").splitlines()[0])
+    stamp = datetime.fromisoformat(first["timestamp"].replace("+0000", "+00:00"))
+    for n in range(1, 8):  # seven more flows of the same brute force, a few seconds apart
+        copy = {**first, "timestamp": (stamp + timedelta(seconds=4 * n)).isoformat(),
+                "dest_port": first["dest_port"] + n, "flow_id": n, "community_id": f"1:burst{n}="}
+        append_lines(eve, [json.dumps(copy)])
+    app = rig.start()
+    asked: list[str] = []
+    real = app.triage.triage
+
+    async def counting(bundle: EvidenceBundle, *args: Any) -> Any:
+        asked.append(bundle.alert.original_ref.sid_or_uid)
+        return await real(bundle, *args)
+
+    app.triage.triage = counting  # type: ignore[method-assign]
+    await rig.cycle()
+    assert asked.count("2002383") == 1
+    one_action_one_request(rig)
+    assert "8 cảnh báo giống nhau đã gộp" in "\n".join(rig.server.sent(SENIOR.chat_id))

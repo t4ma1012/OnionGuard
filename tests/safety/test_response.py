@@ -20,7 +20,7 @@ from soar.common.audit import AuditLog, verify_chain
 from soar.common.config import Settings, load_settings
 from soar.common.crypto import canonical_json, hmac_sha256_hex, sha256_hex
 from soar.common.db import connect
-from soar.common.models import ActionState, EvidenceBundle, Integrity, Predicate
+from soar.common.models import ActionState, EvidenceBundle, EvidenceItem, Integrity, Predicate, Provenance
 from soar.response.executor import Executor, SshVictimShell, VictimUnreachable, executor_from_env
 from soar.response.policy import ApprovedAction, ContainRequest, PolicyEngine, evaluate_predicate, load_policies
 from soar.response.state_store import ActionStore, StoredAction
@@ -754,3 +754,19 @@ def test_only_the_policy_engine_mints_approvals_and_ai_never_reaches_the_executo
             assert "soar.response.executor" not in source and "soar.response.policy" not in source, path
 
 
+
+
+async def test_a_later_merged_group_adds_its_count_to_the_open_request(tmp_path: Path) -> None:
+    env = await lab(tmp_path, live=False)
+    await env.propose()
+    later = env.bundle.model_copy(deep=True, update={"bundle_id": "ev-bundle-later"})
+    later.evidence_items.append(EvidenceItem(
+        item_id="ev-bundle-later#group", type="alert_group", count_total=3,
+        data={"first_event_time": "2026-12-03T15:36:00+00:00", "last_event_time": "2026-12-03T15:36:20+00:00"},
+        provenance=Provenance(source="integration", adapter="A"),
+    ))
+    env.bundle = resign(later)
+    await env.propose()
+    thread = next(m for m in env.tg.messages.values() if m.buttons).text
+    assert "(cùng nguồn) · 🔁 3 cảnh báo giống nhau đã gộp (15:36:00 → 15:36:20 UTC)" in thread
+    assert len(env.tg.messages) == 1

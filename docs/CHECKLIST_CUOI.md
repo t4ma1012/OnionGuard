@@ -24,10 +24,15 @@ VIC phải đang chạy FTP (`vsftpd`) ở `10.10.10.20:21`; Security Onion đan
 
 1. `seq -f 'sai%g' 1 40 > /tmp/ftp-sai.txt`
    - Vì sao: 40 mật khẩu chắc chắn sai, đủ vượt ngưỡng 10 phiên của policy.
+Muốn được nhắc lúc cần bấm: **trước** lệnh `hydra`, trên VM5 chạy
+`sudo -u soar sh -c 'cd /opt/soar/app && .venv/bin/python -B -m soar.watch_approval --audit /var/log/soar/audit.jsonl --actions-db /var/lib/soar/app/actions.db'`
+(chờ tối đa 20 phút, in đúng một dòng `đã tới lúc bạn bấm nút Duyệt` khi tin mới đã tới Telegram).
+
 2. `hydra -l labuser -P /tmp/ftp-sai.txt -t 4 -V ftp://10.10.10.20`
    - Vì sao: tạo tấn công brute-force FTP thật trên lab để SO ghi log.
-3. Đợi khoảng 6 phút, mở Telegram.
-   - Vì sao: dịch vụ chờ Zeek ghi đủ log (300 giây) rồi mới phân tích.
+3. Đợi khoảng 6–8 phút, mở Telegram.
+   - Vì sao: dịch vụ chờ Zeek ghi đủ log (300 giây) cho cảnh báo cuối của nhóm gộp (cửa sổ 120 giây) rồi mới phân tích.
+     Tin có dòng `🔁 N cảnh báo giống nhau đã gộp`.
 4. Trên tin cảnh báo có `[DRY-RUN]`: bấm **🔍 Bằng chứng**, **🧠 Phân tích AI**, rồi **✅ Duyệt**.
    - Vì sao: thử đủ luồng duyệt; DRY-RUN chỉ ghi nhận, không chặn Kali.
 Bấm nhầm Duyệt: sau vài giây tin có thêm nút **↩️ Gỡ chặn** (chỉ khi action đang `active`); bấm để gỡ sớm.

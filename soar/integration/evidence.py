@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hmac
 import posixpath
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any, Literal
 from uuid import uuid4
@@ -334,11 +335,33 @@ class EvidenceBuilder:
 
             break
 
-    async def build(self, alert: NormalizedAlert) -> EvidenceBundle:
-        """Collect evidence around *alert*, compute correlation, enforce size cap, and sign."""
+    def _build_group_item(self, item_id: str, group: Sequence[NormalizedAlert]) -> EvidenceItem:
+        """What the merged repeats add: how many, from when to when, and which flows."""
+        cap = self._settings.evidence_max_items_per_type
+        flows = list(dict.fromkeys(a.community_id for a in group if a.community_id))
+        return EvidenceItem(
+            item_id=item_id,
+            type="alert_group",
+            data={
+                "alert_count": len(group),
+                "signature": group[0].signature,
+                "signature_id": group[0].original_ref.sid_or_uid,
+                "first_event_time": min(a.event_time for a in group).isoformat(),
+                "last_event_time": max(a.event_time for a in group).isoformat(),
+                "community_ids": flows[:cap],
+                "alert_ids": [a.internal_id for a in group[:cap]],
+            },
+            count_total=len(group),
+            truncated=len(group) > cap or len(flows) > cap,
+            provenance=Provenance(source="integration", adapter="A"),  # derived: not a corroborating source
+        )
+
+    async def build(self, alert: NormalizedAlert, repeats: Sequence[NormalizedAlert] = ()) -> EvidenceBundle:
+        """Collect evidence around *alert* (and later *repeats* of it), correlate, cap the size, and sign."""
         bundle_id = f"ev-bundle-{uuid4()}"
+        last_seen = max(a.event_time for a in (alert, *repeats))
         t_from = alert.event_time - timedelta(seconds=self._settings.evidence_before_seconds)
-        t_to = alert.event_time + timedelta(seconds=self._settings.evidence_after_seconds)
+        t_to = last_seen + timedelta(seconds=self._settings.evidence_after_seconds)
         max_items = self._settings.evidence_max_items_per_type
 
         comm_conns: list[dict[str, Any]] = []
@@ -373,6 +396,8 @@ class EvidenceBuilder:
 
         if alert.source == "suricata":
             items.append(self._build_suricata_item(next_id(), alert))
+        if repeats:
+            items.append(self._build_group_item(next_id(), [alert, *repeats]))
 
         # Zeek connection summary (always included; queries use resolved attacker/victim direction)
         if direction_ok:

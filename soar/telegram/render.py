@@ -16,6 +16,7 @@ _T: dict[str, dict[str, str]] = {
         "severity": "mức độ", "basis": "căn cứ", "detection": "Phát hiện", "summary": "AI tóm tắt",
         "evidence": "Bằng chứng", "missing": "Thiếu", "proposal": "Đề xuất", "no_action": "Không đề xuất hành động",
         "denied": "Policy từ chối", "needs_approval": "cần người duyệt", "triage_failed": "AI triage thất bại",
+        "merged": "cảnh báo giống nhau đã gộp",
         "kb": "Tài liệu tham chiếu", "no_kb": "Không có ngữ cảnh KB",
         "endpoint": "ngăn chặn tại máy nạn nhân (endpoint containment, KHÔNG phải chặn ở tầng mạng)",
         "approve": "✅ Duyệt", "reject": "⛔ Từ chối", "view_evidence": "🔍 Bằng chứng", "view_ai": "🧠 Phân tích AI",
@@ -30,6 +31,7 @@ _T: dict[str, dict[str, str]] = {
         "severity": "severity", "basis": "basis", "detection": "Detection", "summary": "AI summary",
         "evidence": "Evidence", "missing": "Missing", "proposal": "Proposal", "no_action": "No action proposed",
         "denied": "Policy denied", "needs_approval": "needs human approval", "triage_failed": "AI triage failed",
+        "merged": "similar alerts merged",
         "kb": "References", "no_kb": "No KB context",
         "endpoint": "endpoint-level containment on the victim host (NOT a network block)",
         "approve": "✅ Approve", "reject": "⛔ Reject", "view_evidence": "🔍 View Evidence",
@@ -68,6 +70,15 @@ def _evidence_lines(bundle: EvidenceBundle) -> list[str]:
     return out
 
 
+def merged_line(bundle: EvidenceBundle, lang: str = "vi") -> str | None:
+    """"N similar alerts merged", with the first and last time; None for a single alert."""
+    for item in bundle.evidence_items:
+        if item.type == "alert_group" and isinstance(item.data, dict):
+            first, last = (str(item.data.get(k))[11:19] for k in ("first_event_time", "last_event_time"))
+            return f"🔁 {item.count_total} {text('merged', lang)} ({first} → {last} UTC)"
+    return None
+
+
 def _cap(lines: Sequence[str]) -> str:
     return cap("\n".join(lines), MESSAGE_MAX - 40)
 
@@ -86,6 +97,9 @@ def alert_message(
         f"attacker={a.attacker_ip} victim={a.victim_ip} ({a.direction_basis})"
     )
     lines = [head, flow, f"{text('detection', lang)}: {a.source} sid/uid {_line(a.original_ref.sid_or_uid, 60)}"]
+    merged = merged_line(bundle, lang)
+    if merged is not None:
+        lines.insert(1, merged)
     if triage is None:
         lines.append(text("triage_failed", lang))
     else:

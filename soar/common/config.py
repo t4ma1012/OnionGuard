@@ -125,6 +125,10 @@ class Settings(BaseModel):
     llm_max_retries: int = Field(default=3, ge=0, le=5)  # HTTP 503; a 429 is retried at most once
     llm_retry_base_seconds: float = Field(default=2.0, ge=0.0)
     llm_retry_max_seconds: float = Field(default=30.0, ge=0.0, le=120.0)
+    # After a call gives up on 503 or a timeout: skip the LLM (rules answer) for this long, then probe once. 0 = off.
+    llm_overload_cooldown_seconds: float = Field(default=0.0, ge=0.0, le=600.0)
+    # Alerts of one rule, attacker, victim and port this close to the first one become one bundle. 0 = off.
+    alert_merge_window_seconds: int = Field(default=120, ge=0, le=300)
 
     @field_validator("lab_cidr", "mgmt_cidr")
     @classmethod

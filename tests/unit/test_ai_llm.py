@@ -155,3 +155,75 @@ async def test_fake_and_unavailable_llm_clients() -> None:
     with pytest.raises(LLMUnavailable):
         await unavail.complete("sys", "usr")
     assert unavail.calls == [("sys", "usr")]
+
+
+class _Overloaded:
+    """A provider that answers with whatever ``status`` says, counting requests; "timeout" never answers."""
+
+    def __init__(self) -> None:
+        self.status: int | str = 503
+        self.requests = 0
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests += 1
+        if self.status == "timeout":
+            raise httpx.ReadTimeout("slow", request=request)
+        body = {"choices": [{"message": {"content": "{}"}}]} if self.status == 200 else {}
+        return httpx.Response(int(self.status), json=body)
+
+
+async def test_openai_compat_pauses_between_alerts_while_the_provider_is_overloaded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    provider, now, slept = _Overloaded(), [1000.0], []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    client = OpenAICompatClient(
+        "https://llm.invalid/v1", "m", transport=httpx.MockTransport(provider), max_retries=3,
+        sleep=sleep, cooldown_seconds=45.0, clock=lambda: now[0],
+    )
+
+    async def ask() -> int:
+        before = provider.requests
+        with pytest.raises(LLMUnavailable):
+            await client.complete("s", "u")
+        return provider.requests - before
+
+    assert await ask() == 4 and len(slept) == 3  # the usual ladder, then it gives up
+    now[0] += 10
+    assert await ask() == 0 and len(slept) == 3  # paused: no request, no waiting
+    now[0] += 36
+    assert await ask() == 1 and len(slept) == 3  # one probe only, still overloaded
+    now[0] += 10
+    assert await ask() == 0
+    now[0] += 36
+    provider.status = 200
+    assert (await client.complete("s", "u")).text == "{}"
+    provider.status = 503
+    assert await ask() == 4  # healthy again: the full ladder is back
+
+    now[0] += 100
+    provider.status = 200
+    await client.complete("s", "u")
+    provider.status = "timeout"
+    assert await ask() == 1
+    assert await ask() == 0  # a timeout starts the pause too
+
+    now[0] += 100
+    provider.status = 200
+    await client.complete("s", "u")
+    provider.status = 401
+    assert await ask() == 1 and await ask() == 1  # a refused key is not an overload
+
+
+async def test_openai_compat_never_pauses_when_the_cooldown_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    provider = _Overloaded()
+    client = OpenAICompatClient("https://llm.invalid/v1", "m", transport=httpx.MockTransport(provider))
+    for expected in (1, 2):
+        with pytest.raises(LLMUnavailable):
+            await client.complete("s", "u")
+        assert provider.requests == expected

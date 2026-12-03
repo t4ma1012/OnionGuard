@@ -50,6 +50,33 @@ _PENDING_ALERTS_READY_INDEX_SQL = (
 )
 
 
+def _merge_key(alert: NormalizedAlert) -> tuple[str, ...]:
+    """Equal keys mean "the same warning again": one rule, one attacker, one victim service."""
+    # Zeek heuristics carry a per-event uid in sid_or_uid; their rule is the signature text.
+    kind = alert.signature if alert.source == "zeek" else alert.original_ref.sid_or_uid
+    who: tuple[str, ...]
+    if alert.attacker_ip is not None and alert.victim_ip is not None:
+        who = (str(alert.attacker_ip), str(alert.victim_ip), str(alert.victim_port))
+    else:
+        who = ("flow", alert.community_id or alert.internal_id)
+    return (alert.source, kind, *who)
+
+
+def _group(alerts: Sequence[NormalizedAlert], window: timedelta) -> list[list[NormalizedAlert]]:
+    """Split into groups of equal key whose members are at most *window* after the group's first one."""
+    groups: list[list[NormalizedAlert]] = []
+    latest: dict[tuple[str, ...], list[NormalizedAlert]] = {}
+    for alert in sorted(alerts, key=lambda a: a.event_time):
+        key = _merge_key(alert)
+        group = latest.get(key)
+        if window and group is not None and alert.event_time - group[0].event_time <= window:
+            group.append(alert)
+        else:
+            latest[key] = [alert]
+            groups.append(latest[key])
+    return groups
+
+
 class IntegrationService:
     """Orchestrates alert polling, evidence bundle building, persistence, auditing, and queuing."""
 
@@ -70,6 +97,9 @@ class IntegrationService:
         self._zeek_delay_seconds = max(
             0,
             int(getattr(getattr(builder, "_settings", None), "zeek_delay_seconds", 0)),
+        )
+        self._merge_window = timedelta(
+            seconds=int(getattr(getattr(builder, "_settings", None), "alert_merge_window_seconds", 0))
         )
 
         if isinstance(db, sqlite3.Connection):
@@ -229,23 +259,33 @@ class IntegrationService:
                     },
                 )
 
-        due_rows = self._conn.execute(
+        # Also look one merge window ahead: those rows may belong to a group whose first alert is due.
+        # shortcut: waiting rows are parsed again on every poll; store key and time columns if floods make it slow.
+        rows = self._conn.execute(
             """
-            SELECT alert_id, alert_json
+            SELECT alert_json, ready_at
             FROM pending_alerts
             WHERE ready_at <= ?
             ORDER BY ready_at ASC, alert_id ASC
             """,
-            (now_dt.timestamp(),),
+            (now_dt.timestamp() + self._merge_window.total_seconds(),),
         ).fetchall()
-
-        built: list[EvidenceBundle] = []
-        for row in due_rows:
+        waiting: set[str] = set()
+        alerts_waiting: list[NormalizedAlert] = []
+        for row in rows:
             alert = NormalizedAlert.model_validate_json(str(row["alert_json"]))
             alert_delay = timedelta(0) if alert.source == "zeek" else delay
-            if now_dt < alert.event_time + alert_delay:
+            if float(row["ready_at"]) > now_dt.timestamp() or now_dt < alert.event_time + alert_delay:
+                waiting.add(alert.internal_id)
+            alerts_waiting.append(alert)
+
+        built: list[EvidenceBundle] = []
+        for group in _group(alerts_waiting, self._merge_window):
+            # A group is built once, when every member has had its Zeek delay (at most one window later).
+            if any(a.internal_id in waiting for a in group):
                 continue
-            bundle = await self._builder.build(alert)
+            alert, repeats = group[0], group[1:]
+            bundle = await self._builder.build(alert, repeats)
             bundle_json = canonical_json(bundle.model_dump(mode="json"))
             sha256_val = bundle.integrity.sha256_bundle if bundle.integrity is not None else ""
 
@@ -262,20 +302,21 @@ class IntegrationService:
                         bundle.collected_at.isoformat(),
                     ),
                 )
-                self._conn.execute(
+                self._conn.executemany(
                     "DELETE FROM pending_alerts WHERE alert_id = ?",
-                    (alert.internal_id,),
+                    [(a.internal_id,) for a in group],
                 )
 
-            self._audit.append(
-                "bundle_built",
-                {
-                    "bundle_id": bundle.bundle_id,
-                    "alert_id": alert.internal_id,
-                    "sha256": sha256_val,
-                    "item_count": len(bundle.evidence_items),
-                },
-            )
+            record = {
+                "bundle_id": bundle.bundle_id,
+                "alert_id": alert.internal_id,
+                "sha256": sha256_val,
+                "item_count": len(bundle.evidence_items),
+            }
+            if repeats:
+                record["merged_alerts"] = len(group)
+                record["merged_alert_ids"] = [a.internal_id for a in group[:100]]
+            self._audit.append("bundle_built", record)
             await self._queue.put(bundle)
             self._queued_bundle_ids.add(bundle.bundle_id)
             built.append(bundle)

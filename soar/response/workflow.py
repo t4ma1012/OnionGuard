@@ -11,6 +11,7 @@ from soar.response.executor import APPLIED_UNCONFIRMED, CHECKED_ABSENT, UNKNOWN,
 from soar.response.policy import ContainRequest, PolicyEngine
 from soar.response.reconciler import Reconciler
 from soar.response.state_store import StoredAction
+from soar.telegram import render
 from soar.telegram.bot import SocBot
 
 _SCHEMA = (
@@ -19,6 +20,7 @@ _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS action_alerts (bundle_id TEXT PRIMARY KEY, action_id TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS action_reports (action_id TEXT PRIMARY KEY, state TEXT NOT NULL)",
 )
+ACTION_PENDING = "action_pending"  # audit event of a new approval request; soar.watch_approval reads it
 FALLBACK_NOTE = "⚠️ LLM không trả lời được: phân tích dưới đây theo luật cố định, không phải AI."
 
 
@@ -84,7 +86,7 @@ class ResponseWorkflow:
                 "INSERT OR IGNORE INTO action_alerts VALUES (?, ?)", (bundle.bundle_id, action_id)
             ),
         )
-        event = "action_pending" if created else "proposal_merged"
+        event = ACTION_PENDING if created else "proposal_merged"
         self.audit.append(event, {"alert_id": bundle.alert.internal_id, "action_id": action.action_id})
         await self._announce(action, bundle, outcome, note)
         return action, []
@@ -92,7 +94,9 @@ class ResponseWorkflow:
     async def _announce(self, action: StoredAction, bundle: EvidenceBundle, outcome: TriageOutcome, note: str) -> None:
         """First alert of an action: store its evidence and ask for approval. Later ones: one extra line."""
         if action.evidence_bundle_id != bundle.bundle_id:  # many alerts from one attacker, one approval
-            await self.bot.progress(action.action_id, f"➕ {bundle.alert.internal_id[:16]} (cùng nguồn)")
+            repeats = render.merged_line(bundle, self.bot.lang)
+            more = f" · {repeats}" if repeats else ""
+            await self.bot.progress(action.action_id, f"➕ {bundle.alert.internal_id[:16]} (cùng nguồn){more}")
             return
         self.store.conn.execute(
             "INSERT OR IGNORE INTO action_bundles VALUES (?, ?)", (action.action_id, bundle.model_dump_json())

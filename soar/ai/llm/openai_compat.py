@@ -33,6 +33,8 @@ class OpenAICompatClient:
         retry_base_seconds: float = 2.0,
         retry_max_seconds: float = 30.0,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        cooldown_seconds: float = 0.0,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._model = model
@@ -42,6 +44,8 @@ class OpenAICompatClient:
         self._max_retries = max_retries
         self._retry_base, self._retry_max = retry_base_seconds, retry_max_seconds
         self._sleep = sleep
+        self._cooldown, self._clock = cooldown_seconds, clock
+        self._quiet_until = 0.0  # non-zero: the last call gave up on an overload and none has succeeded since
 
     def _retry_after(self, resp: httpx.Response) -> float | None:
         """Seconds from ``Retry-After``, or None when absent or not a usable number."""
@@ -51,18 +55,24 @@ class OpenAICompatClient:
             return None
         return max(wait, 0.0) if wait == wait else None  # NaN is unusable
 
-    def _wait(self, resp: httpx.Response, overloads: int, limits: int) -> float | None:
+    def _pause(self) -> None:
+        """A call gave up on an overload: let the next alerts go by without waiting for the provider."""
+        if self._cooldown > 0:
+            self._quiet_until = self._clock() + self._cooldown
+            _LOGGER.warning("llm_cooldown", model=self._model, seconds=self._cooldown)
+
+    def _wait(self, resp: httpx.Response, overloads: int, limits: int, retries: int) -> float | None:
         """How long to wait before asking again, or None to give up.
 
         503 (overloaded) backs off up to ``max_retries`` times. 429 (quota) is asked again at most
         once, and only when the server itself names a wait that fits inside the cap.
         """
         asked = self._retry_after(resp)
-        if resp.status_code == 503 and overloads < self._max_retries:
+        if resp.status_code == 503 and overloads < retries:
             if asked is None:
                 asked = self._retry_base * _OVERLOAD_STEPS[min(overloads, len(_OVERLOAD_STEPS) - 1)]
             return min(asked, self._retry_max)
-        if resp.status_code == 429 and limits == 0 and self._max_retries > 0:
+        if resp.status_code == 429 and limits == 0 and retries > 0:
             return asked if asked is not None and asked <= self._retry_max else None
         return None
 
@@ -87,6 +97,11 @@ class OpenAICompatClient:
         if not api_key:
             raise LLMUnavailable(f"Missing API key in environment variable {self._api_key_env}")
 
+        left = self._quiet_until - self._clock()
+        if left > 0:
+            raise LLMOverloaded(f"tạm nghỉ gọi LLM sau lỗi quá tải/quá hạn, thử lại sau {left:.0f} s")
+        retries = 0 if self._quiet_until else self._max_retries  # right after a pause: one probe, no ladder
+
         url = f"{self._base_url}/chat/completions"
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -108,7 +123,7 @@ class OpenAICompatClient:
                 overloads = limits = 0
                 while True:
                     resp = await client.post(url, headers=headers, json=payload)
-                    wait = self._wait(resp, overloads, limits)
+                    wait = self._wait(resp, overloads, limits, retries)
                     if wait is None:
                         break
                     limited = resp.status_code == 429
@@ -120,11 +135,16 @@ class OpenAICompatClient:
                     )
                     await self._sleep(wait)
         except httpx.HTTPError as exc:
+            if isinstance(exc, httpx.TimeoutException):
+                self._pause()
             raise LLMUnavailable(f"OpenAI-compatible request failed: {type(exc).__name__}") from exc
         latency_ms = (time.perf_counter() - start) * 1000.0
 
+        if resp.status_code == 503:
+            self._pause()
         if resp.status_code >= 400:
             raise self._error(resp, api_key)
+        self._quiet_until = 0.0
 
         try:
             data = resp.json()
