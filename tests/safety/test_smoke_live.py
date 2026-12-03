@@ -226,3 +226,42 @@ def test_check_keys_ignores_an_endpoint_left_in_the_environment(
 
     assert smoke_live.main(args(tmp_path, "--check-keys"), {}, httpx.MockTransport(handle)) == 0
     assert hosts == ["generativelanguage.googleapis.com", "api.telegram.org"]
+
+
+@pytest.mark.parametrize("what", ["--list-models", "--check-keys"])
+def test_only_the_key_the_config_names_goes_to_the_configured_llm_host(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], what: str
+) -> None:
+    groq = "gsk_FAKE-groq-key-for-tests"
+    config = tmp_path / "s.yaml"
+    config.write_text(Path("config/settings.yaml").read_text(encoding="utf-8") + (
+        'llm_base_url: "https://api.groq.com/openai/v1"\nllm_api_key_env: "GROQ_API_KEY"\n'
+    ), encoding="utf-8")
+    env_file = tmp_path / "secrets.env"
+    env_file.write_text(f"{ENV_TEXT}GROQ_API_KEY={groq}\n", encoding="utf-8")
+    asked: list[tuple[str, str]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.telegram.org":
+            return httpx.Response(200, json={"ok": True, "result": {}})
+        asked.append((request.url.host, request.headers["authorization"]))
+        return httpx.Response(401, text=f"refused {groq}")
+
+    argv = ["--env-file", str(env_file), "--config", str(config), what]
+    assert smoke_live.main(argv, {}, httpx.MockTransport(handle)) == 1
+    out = "".join(capsys.readouterr())
+    assert asked == [("api.groq.com", f"Bearer {groq}")] and groq not in out and KEY not in out
+
+
+def test_a_key_name_outside_the_allow_list_sends_nothing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    config = tmp_path / "s.yaml"
+    config.write_text(
+        Path("config/settings.yaml").read_text(encoding="utf-8") + 'llm_api_key_env: "OTHER"\n', encoding="utf-8"
+    )
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("nothing may be sent")
+
+    argv = args(tmp_path, "--config", str(config), "--list-models")
+    assert smoke_live.main(argv, {}, httpx.MockTransport(handle)) == 2
+    assert "OTHER" in capsys.readouterr().out

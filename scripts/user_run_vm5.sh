@@ -183,7 +183,7 @@ case "$banner" in
   *executor=LIVE*) systemctl stop "$SERVICE" || true; bad "executor=LIVE: đã DỪNG dịch vụ" ;;
   *"CHẾ ĐỘ DỌN DẸP"*) bad "dịch vụ ở chế độ dọn dẹp (file bí mật thiếu hoặc hỏng)" ;;
   *LLM=openai_compat:*"Telegram=on"*executor=DRY-RUN*)
-    ok "Gemini + Telegram bật, executor=DRY-RUN"
+    ok "LLM thật + Telegram bật, executor=DRY-RUN"
     [[ "$banner" != *"analysts=0"* ]] || bad "không có người duyệt nào (config/analysts.yaml)" ;;
   "") bad "không thấy dòng khởi động trong ${BANNER_WAIT}s" ;;
   *) bad "dòng khởi động không như mong đợi" ;;
@@ -201,7 +201,7 @@ step "9. Audit log"
 if out=$(as_soar .venv/bin/python -B -m soar.common.audit verify "$AUDIT" 2>&1); then ok "chuỗi audit hợp lệ"; else
   bad "audit không hợp lệ:"; tail -3 <<<"$out" | mask; fi
 
-step "10. Gemini và Telegram có nhận khóa không (không in khóa)"
+step "10. LLM và Telegram có nhận khóa không (không in khóa)"
 rc=0
 unverified=""
 out=$(as_soar .venv/bin/python -B -m soar.smoke_live --check-keys --env-file "$SECRETS" --config config/settings.yaml 2>&1) || rc=$?

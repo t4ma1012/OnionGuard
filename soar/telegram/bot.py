@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable, Sequence
+from uuid import uuid4
 
 import structlog
 
@@ -101,6 +102,13 @@ class SocBot:
                 "INSERT INTO tg_threads VALUES (?, ?, 0, ?, ?, 1)", (key, analyst.chat_id, body, json.dumps(stored))
             )
 
+    async def _reply(self, chat_id: int, body: str) -> None:
+        """A one-off answer to a button press. Stored first: an unreachable Telegram delays it, never loses it."""
+        self.store.conn.execute(
+            "INSERT INTO tg_threads VALUES (?, ?, 0, ?, '[]', 1)", (f"reply:{uuid4().hex}", chat_id, body)
+        )
+        await self._deliver()
+
     async def progress(self, action_id: str, line: str) -> None:
         """Append one lifecycle line to the same message in every analyst chat (spec §9.4)."""
         rows = self.store.conn.execute("SELECT * FROM tg_threads WHERE action_id = ?", (action_id,)).fetchall()
@@ -159,7 +167,7 @@ class SocBot:
             if r.state is not None:
                 reply = f"{reply} (state={r.state.value})"
             # Always the analyst's registered private chat, never wherever the press came from.
-            await self.client.send_message(analyst.chat_id, reply)
+            await self._reply(analyst.chat_id, reply)
             if r.code == "expired" and r.action_id:
                 await self.progress(r.action_id, f"⌛ {reply}")
             return r
@@ -173,7 +181,7 @@ class SocBot:
         elif r.op == "reject":
             await self.progress(r.action_id, f"⛔ {render.text('rejected', self.lang)} ({update.from_id})")
         else:
-            await self.client.send_message(analyst.chat_id, self._view(r.action_id, str(r.op)))
+            await self._reply(analyst.chat_id, self._view(r.action_id, str(r.op)))
         return r
 
     def _view(self, action_id: str, op: str) -> str:

@@ -1,8 +1,8 @@
-"""Live smoke checks of Gemini and Telegram, run by the operator on the SOAR VM.
+"""Live smoke checks of the LLM and Telegram, run by the operator on the SOAR VM.
 
 ``--check-keys`` only asks both services whether they accept the keys.
 
-``--env-file`` is parsed here: only the two allow-listed names are taken, nothing is sourced, and no
+``--env-file`` is parsed here: only the allow-listed names are taken, nothing is sourced, and no
 value, token-bearing URL or raw exception is ever printed. ``--llm`` sends a SYNTHETIC alert only.
 
 Exit code: 0 ok · 1 failed · 2 usage or missing secret/config · 3 no verdict (network, busy, odd reply).
@@ -47,7 +47,7 @@ from soar.telegram.api import Button, TelegramError
 from soar.telegram.bot_api import BotApiClient
 from soar.telegram.callbacks import load_analysts
 
-ALLOWED = ("GEMINI_API_KEY", "TELEGRAM_BOT_TOKEN")
+ALLOWED = ("GEMINI_API_KEY", "GROQ_API_KEY", "TELEGRAM_BOT_TOKEN")
 OK, FAILED, USAGE, UNREACHABLE = 0, 1, 2, 3
 
 
@@ -78,9 +78,10 @@ async def list_models(
     transport: httpx.AsyncBaseTransport | None = None,
     show: bool = True,
 ) -> int:
-    key = env.get("GEMINI_API_KEY", "")
+    name = settings.llm_api_key_env or ""  # only the key the config names may go to the config's host
+    key = env.get(name, "") if name in ALLOWED else ""
     if not key:
-        print("thiếu GEMINI_API_KEY trong file env")
+        print(f"thiếu {name or 'llm_api_key_env'} trong file env (chỉ đọc {', '.join(ALLOWED)})")
         return USAGE
     base = (settings.llm_base_url or "").rstrip("/")
     if not base.startswith("https://"):
@@ -115,15 +116,16 @@ async def check_keys(
 ) -> int:
     """0 both accepted · 1 a key is missing or refused · 3 could not tell (network, server busy)."""
     refused = unknown = False
-    gemini = await list_models(settings, env, transport, show=False)
-    if gemini == OK:
-        print("Gemini: nhận khóa")
-    elif gemini != UNREACHABLE:
+    llm = await list_models(settings, env, transport, show=False)
+    who = f"LLM ({settings.llm_api_key_env})"
+    if llm == OK:
+        print(f"{who}: nhận khóa")
+    elif llm != UNREACHABLE:
         refused = True
-        print("Gemini: khóa thiếu hoặc bị từ chối")
+        print(f"{who}: khóa thiếu hoặc bị từ chối")
     else:
         unknown = True
-        print("Gemini: chưa xác minh được")
+        print(f"{who}: chưa xác minh được")
     try:
         await BotApiClient(env.get("TELEGRAM_BOT_TOKEN", ""), transport=transport).get_me()
         print("Telegram: nhận token")

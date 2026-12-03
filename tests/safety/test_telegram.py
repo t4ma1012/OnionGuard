@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import threading
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from soar.common.compat import UTC
 from soar.common.db import connect
 from soar.common.models import ActionState
 from soar.response.state_store import ActionStore, StoredAction
-from soar.telegram.api import Button, FakeTelegram
+from soar.telegram.api import Button, FakeTelegram, TelegramError
 from soar.telegram.bot import SocBot
 from soar.telegram.callbacks import ALL_OPS, OPS, Analyst, CallbackService, CallbackUpdate, load_analysts
 from tests.safety.test_triage import _setup, _uc02
@@ -229,6 +230,35 @@ async def test_notification_views_and_thread_updates(tmp_path: Path) -> None:
     edited = tg.messages[first.message_id]
     assert "✅" in edited.text and queued == [action.action_id]
     assert len(edited.buttons) == len(OPS) - 2  # approve/reject removed once decided
+
+
+async def test_an_answer_to_a_press_survives_an_unreachable_telegram(tmp_path: Path) -> None:
+    settings, bundles, _ = await _setup(tmp_path)
+    bundle = _uc02(bundles)
+    env = Env(tmp_path)
+    tg = FakeTelegram()
+
+    async def enqueue(action_id: str) -> None:
+        return None
+
+    bot = SocBot(tg, env.service, enqueue)
+    action = env.action()
+    await bot.notify(bundle, rule_based_triage(bundle, settings), action)
+    first = tg.sent_to(SENIOR.chat_id)[0]
+    by_op = dict(zip(OPS, (b.callback_data for b in first.buttons), strict=True))
+    send = tg.send_message
+
+    async def down(chat_id: int, text: str, buttons: Sequence[Button] = ()) -> int:
+        raise TelegramError("sendMessage: ConnectTimeout")
+
+    tg.send_message = down  # type: ignore[method-assign]
+    assert (await bot.handle_callback(press(by_op["view_ai"]))).accepted
+    assert not (await bot.handle_callback(press(by_op["approve"], chat_type="group"))).accepted
+    assert await bot.flush() == 2 and len(tg.sent_to(SENIOR.chat_id)) == 1  # both answers are still waiting
+    tg.send_message = send  # type: ignore[method-assign]
+    assert await bot.flush() == 0 and await bot.flush() == 0
+    answers = [m.text for m in tg.sent_to(SENIOR.chat_id)[1:]]
+    assert len(answers) == 2 and answers[0].startswith("AI tóm tắt") and "chat này" in answers[1]
 
 
 def test_telegram_package_cannot_execute_anything() -> None:

@@ -1,5 +1,6 @@
 # Tiến độ (mới nhất ở trên)
 ngày giờ | task | ai làm | kết quả | file
+2026-12-04 02:07 | Người dùng chạy user_run_vm5 (bản 8895a86); kiểm VM5 chỉ đọc trước lần tấn công thử | Claude | đạt: gemini-3.5-flash-lite, DRY-RUN, active, NRestarts=0, audit OK, đang đọc SO; lệnh nhắc đang chờ; chưa có alert mới | docs/PROGRESS.md
 2026-12-03 23:12 | Câu 31/32: đổi model, đo 10 lần, gộp cảnh báo, nghỉ khi 503, lệnh nhắc bấm Duyệt; chép VM5 | Claude | gemini-3.5-flash-lite 9/10 (cảnh báo giả); 456 test pass VM5 + WSL; ruff, mypy sạch; action cũ tự hết hạn đúng giờ; chờ chạy lại user_run_vm5 | soar/integration/, soar/ai/llm/openai_compat.py, soar/watch_approval.py, docs/GIAI_THICH/2026-12-03-gop-canh-bao-va-nghi-khi-qua-tai.md
 2026-12-03 22:49 | Bước B/5/6: hydra từ Kali (được phép), đối chiếu audit VM5; thêm nút Gỡ chặn, chép VM5 | Claude | đầu-cuối DRY-RUN đạt (attacker 10.10.10.10 đúng; Gemini 1/8); 446 test pass VM5 + WSL; chờ chạy lại user_run_vm5 | docs/BAO_CAO_VM5_THAT.md, soar/telegram/, docs/GIAI_THICH/2026-12-03-chay-dau-cuoi-va-nut-go-chan.md
 2026-12-03 22:30 | Bước A: người dùng chạy user_run_vm5 (đạt); kiểm journal, audit sau restart | Claude | active, enabled, DRY-RUN, NRestarts=0, audit OK, DLQ 0; SO gần như không có lưu lượng từ 15:03 UTC; chờ hydra | docs/PROGRESS.md
