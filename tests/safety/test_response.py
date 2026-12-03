@@ -129,6 +129,31 @@ async def test_full_chain_apply_verify_expire_rollback(tmp_path: Path) -> None:
     assert all(call[3:] == (["30"] if call[0] == "add" else []) for call in env.victim.calls)
 
 
+UNDO = "↩️ Gỡ chặn"
+
+
+def buttons(env: Lab) -> dict[str, str]:
+    return {b.label: b.callback_data for b in next(m for m in env.tg.messages.values() if m.buttons).buttons}
+
+
+@pytest.mark.parametrize("live", [True, False])
+async def test_a_misclicked_approval_can_be_undone_early(tmp_path: Path, live: bool) -> None:
+    env = await lab(tmp_path, live)
+    await env.propose()
+    assert UNDO not in buttons(env)  # nothing to undo before a decision
+    action = await env.activate()
+    env.clock.now += timedelta(minutes=20)  # long after the 15-minute life of the other buttons
+    update = CallbackUpdate(buttons(env)[UNDO], SENIOR.user_id, SENIOR.chat_id, "private")
+    assert (await env.bot.handle_callback(update)).accepted
+    [done] = await env.flow.reconcile()  # 10 minutes before the rule would have expired
+    assert done.action_id == action.action_id and done.state == ActionState.ROLLED_BACK
+    if env.victim is not None:
+        assert env.victim.rules() == [] and env.victim.timers() == []
+    assert UNDO not in buttons(env)
+    assert (await env.bot.handle_callback(update)).code == "already_processed"
+    assert '"op":"rollback"' in env.audit_text().replace(" ", "")
+
+
 async def test_default_is_dry_run_and_says_so(tmp_path: Path) -> None:
     env = await lab(tmp_path, live=False)
     action = await env.activate()

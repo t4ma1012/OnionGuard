@@ -12,7 +12,14 @@ from soar.common.models import ActionState, EvidenceBundle, Triage
 from soar.response.state_store import StoredAction
 from soar.telegram import render
 from soar.telegram.api import Button, TelegramClient, TelegramError
-from soar.telegram.callbacks import DECISION_OPS, OPS, CallbackResult, CallbackService, CallbackUpdate
+from soar.telegram.callbacks import (
+    ALL_OPS,
+    DECISION_OPS,
+    ROLLBACK_OP,
+    CallbackResult,
+    CallbackService,
+    CallbackUpdate,
+)
 
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS tg_context (action_id TEXT PRIMARY KEY, bundle TEXT NOT NULL, "
@@ -23,6 +30,14 @@ _SCHEMA = (
     "PRIMARY KEY (action_id, chat_id))",
 )
 _LOGGER = structlog.get_logger(__name__)
+
+
+def _shown(op: str, state: ActionState | None) -> bool:
+    if op in DECISION_OPS:
+        return state == ActionState.PENDING
+    if op == ROLLBACK_OP:
+        return state == ActionState.ACTIVE
+    return True
 
 
 class SocBot:
@@ -80,8 +95,8 @@ class SocBot:
                 continue
             stored: list[list[str]] = []
             if action is not None:
-                tokens = self.callbacks.issue(action, analyst.chat_id, OPS)
-                stored = [[op, render.text(op, self.lang), tokens[op]] for op in OPS]
+                tokens = self.callbacks.issue(action, analyst.chat_id, ALL_OPS)
+                stored = [[op, render.text(op, self.lang), tokens[op]] for op in ALL_OPS]
             self.store.conn.execute(
                 "INSERT INTO tg_threads VALUES (?, ?, 0, ?, ?, 1)", (key, analyst.chat_id, body, json.dumps(stored))
             )
@@ -116,12 +131,8 @@ class SocBot:
                 if chat_id not in {a.chat_id for a in self.callbacks.analysts.values()}:
                     continue  # no longer an analyst: nothing more is sent there
                 action = self.store.get(key)
-                decided = action is None or action.state != ActionState.PENDING
-                buttons = [
-                    Button(label, data)
-                    for op, label, data in json.loads(row["buttons"])
-                    if not (decided and op in DECISION_OPS)
-                ]
+                state = None if action is None else action.state
+                buttons = [Button(label, data) for op, label, data in json.loads(row["buttons"]) if _shown(op, state)]
                 message_id = int(row["message_id"])
                 try:
                     if message_id == 0:
@@ -156,6 +167,9 @@ class SocBot:
         if r.op == "approve":
             await self.progress(r.action_id, f"✅ {render.text('approved', self.lang)} ({update.from_id})")
             await self.on_approved(r.action_id)  # enqueue only; the Policy Engine decides what happens
+        elif r.op == ROLLBACK_OP:
+            await self.progress(r.action_id, f"↩️ {render.text('rollback_requested', self.lang)} ({update.from_id})")
+            await self.on_approved(r.action_id)  # wakes the same loop, whose reconciler removes the rule
         elif r.op == "reject":
             await self.progress(r.action_id, f"⛔ {render.text('rejected', self.lang)} ({update.from_id})")
         else:

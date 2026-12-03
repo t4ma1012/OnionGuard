@@ -18,7 +18,7 @@ from soar.common.models import ActionState
 from soar.response.state_store import ActionStore, StoredAction
 from soar.telegram.api import Button, FakeTelegram
 from soar.telegram.bot import SocBot
-from soar.telegram.callbacks import OPS, Analyst, CallbackService, CallbackUpdate, load_analysts
+from soar.telegram.callbacks import ALL_OPS, OPS, Analyst, CallbackService, CallbackUpdate, load_analysts
 from tests.safety.test_triage import _setup, _uc02
 
 SENIOR = Analyst(user_id=111, chat_id=111, role="senior_analyst")
@@ -99,6 +99,15 @@ def test_role_check(tmp_path: Path, who: Analyst, op: str) -> None:
     token = env.service.issue(action, who.chat_id)[op]
     assert env.service.handle(press(token, who)).code == "role_forbidden"
     assert env.state(action) == ActionState.PENDING
+
+
+@pytest.mark.parametrize(("who", "code"), [(JUNIOR, "role_forbidden"), (SENIOR, "already_processed")])
+def test_early_removal_needs_the_approver_role_and_an_active_rule(tmp_path: Path, who: Analyst, code: str) -> None:
+    env = Env(tmp_path)
+    action = env.action()
+    token = env.service.issue(action, who.chat_id, ALL_OPS)["rollback"]
+    r = env.service.handle(press(token, who))
+    assert not r.accepted and r.code == code and env.state(action) == ActionState.PENDING
 
 
 def test_unknown_token_action_and_nonce(tmp_path: Path) -> None:

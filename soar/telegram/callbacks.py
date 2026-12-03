@@ -27,7 +27,9 @@ Role = Literal["viewer", "analyst", "senior_analyst"]
 ROLE_RANK: dict[str, int] = {"viewer": 1, "analyst": 2, "senior_analyst": 3}
 OPS = ("view_evidence", "view_ai", "approve", "reject", "more_context")
 DECISION_OPS = frozenset({"approve", "reject"})
-# approve is not listed: its minimum role comes from the policy stored on the action.
+ROLLBACK_OP = "rollback"  # undo a mis-clicked approval: offered only while the action is active
+ALL_OPS = (*OPS, ROLLBACK_OP)
+# approve and rollback are not listed: their minimum role comes from the policy stored on the action.
 _MIN_ROLE = {"view_evidence": "viewer", "view_ai": "viewer", "more_context": "analyst", "reject": "analyst"}
 _TOKEN_PREFIX = "cbk_"
 _SCHEMA = """
@@ -93,13 +95,15 @@ class CallbackService:
         tokens: dict[str, str] = {}
         with transaction(self.store.conn):
             for op in ops:
-                if op not in OPS:
+                if op not in ALL_OPS:
                     raise ValueError(f"unknown op {op!r}")
                 token = _TOKEN_PREFIX + secrets.token_urlsafe(16)
+                expires = now + self.token_ttl
+                if op == ROLLBACK_OP:  # must outlive the latest possible approval plus the whole block
+                    expires = action.approval_expires_at + timedelta(minutes=action.duration_minutes)
                 self.store.conn.execute(
                     "INSERT INTO callback_tokens VALUES (?, ?, ?, ?, ?, ?, ?, 'unused')",
-                    (token, action.action_id, action.nonce, op, chat_id, now.isoformat(),
-                     (now + self.token_ttl).isoformat()),
+                    (token, action.action_id, action.nonce, op, chat_id, now.isoformat(), expires.isoformat()),
                 )
                 tokens[op] = token
         return tokens
@@ -137,12 +141,14 @@ class CallbackService:
         action = self.store.get(action_id)
         if action is None:  # 4
             return deny("action_unknown")
-        required = _MIN_ROLE.get(op) if op != "approve" else action.approver_min_role
+        required = action.approver_min_role if op in ("approve", ROLLBACK_OP) else _MIN_ROLE.get(op)
         if ROLE_RANK[analyst.role] < ROLE_RANK.get(required or "", 99):  # 3 (unknown role name -> deny)
             return deny("role_forbidden")
         if row["state"] != "unused":  # 8, 9
             return deny("already_processed", action)
         if op in DECISION_OPS and action.state != ActionState.PENDING:  # 7, 9
+            return deny("already_processed", action)
+        if op == ROLLBACK_OP and action.state != ActionState.ACTIVE:  # 7
             return deny("already_processed", action)
         now = self.clock()
         if now >= datetime.fromisoformat(str(row["expires_at"])) or (
@@ -153,7 +159,7 @@ class CallbackService:
             return deny("expired", action)
         if not secrets.compare_digest(str(row["nonce"]), action.nonce):  # 5
             return deny("nonce_mismatch", action)
-        if op not in DECISION_OPS:
+        if op not in DECISION_OPS and op != ROLLBACK_OP:
             return CallbackResult(True, "view", op, action_id, action.state)
 
         # Atomic: consume the token and move the action in ONE transaction, re-checked under the write lock.
@@ -164,10 +170,16 @@ class CallbackService:
             new_state = ActionState.APPROVED if op == "approve" else ActionState.REJECTED
             current = self.store.get(action_id)
             updated = None
-            if used == 1 and current is not None and self.clock() < current.approval_expires_at:
-                updated = self.store.transition_in_txn(
-                    action_id, (ActionState.PENDING,), {"state": new_state, "approver": str(u.from_id)}
-                )
+            if used == 1 and current is not None:
+                if op == ROLLBACK_OP:  # only bring the expiry forward: the reconciler removes and verifies
+                    updated = self.store.transition_in_txn(
+                        action_id, (ActionState.ACTIVE,), {"expires_at": self.clock()}
+                    )
+                elif self.clock() < current.approval_expires_at:
+                    updated = self.store.transition_in_txn(
+                        action_id, (ActionState.PENDING,), {"state": new_state, "approver": str(u.from_id)}
+                    )
         if updated is None:
             return deny("already_processed", self.store.get(action_id))
-        return CallbackResult(True, new_state.value, op, action_id, updated.state)
+        code = "rollback_requested" if op == ROLLBACK_OP else new_state.value
+        return CallbackResult(True, code, op, action_id, updated.state)

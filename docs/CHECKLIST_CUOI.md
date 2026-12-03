@@ -30,6 +30,8 @@ VIC phải đang chạy FTP (`vsftpd`) ở `10.10.10.20:21`; Security Onion đan
    - Vì sao: dịch vụ chờ Zeek ghi đủ log (300 giây) rồi mới phân tích.
 4. Trên tin cảnh báo có `[DRY-RUN]`: bấm **🔍 Bằng chứng**, **🧠 Phân tích AI**, rồi **✅ Duyệt**.
    - Vì sao: thử đủ luồng duyệt; DRY-RUN chỉ ghi nhận, không chặn Kali.
+Bấm nhầm Duyệt: sau vài giây tin có thêm nút **↩️ Gỡ chặn** (chỉ khi action đang `active`); bấm để gỡ sớm.
+
 5. Nhắn Claude: `đã tấn công và đã duyệt`, kèm giờ chạy hydra.
    - Vì sao: Claude đối chiếu audit: alert, đúng kẻ tấn công, triage, tin Telegram, duyệt, dry-run.
 
