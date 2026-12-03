@@ -144,3 +144,11 @@
 | 12-03 02:09 | claude | tạo docs/BAO_CAO_CHAY_THAT.md |  |
 | 12-03 02:09 | claude | tạo docs/GIAI_THICH/2026-12-03-vm5-chay-that.md |  |
 | 12-03 02:09 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' from pathlib import Path p… |  |
+| 12-03 02:09 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && git add docs/BAO_CAO_CHAY_THAT.md docs/GIAI_… |  |
+| 12-03 07:59 | claude | dùng skill lam-viec |  |
+| 12-03 08:00 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && ls -d .venv* ; for v in .venv310 .venv; do e… |  |
+| 12-03 08:01 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && git checkout -q -b phase4-7 && echo branch o… |  |
+| 12-03 08:01 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv310/bin/python -m pytest -q 2>&1 / tail… |  |
+| 12-03 08:03 | claude | tạo ../../../../../../home/t4ma/.claude/projects/-mnt-d-HK3-NT534-An-to-n-m-ng-m-y-t-nh-n-ng-cao-----n-LT/mem… |  |
+| 12-03 08:03 | claude | tạo ../../../../../../home/t4ma/.claude/projects/-mnt-d-HK3-NT534-An-to-n-m-ng-m-y-t-nh-n-ng-cao-----n-LT/mem… |  |
+| 12-03 08:03 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && git branch --show-current && ls /home/t4ma/.… |  |

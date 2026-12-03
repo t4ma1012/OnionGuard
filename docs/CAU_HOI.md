@@ -1,7 +1,7 @@
 # Câu hỏi chờ bạn quyết
 
 1. **Nhà cung cấp LLM và model** (spec §12, OPEN_ITEMS). Đề xuất: Anthropic API qua NIC-EGRESS, model chốt khi có key; hiện mặc định trong `config/settings.yaml` chỉ là chỗ giữ chỗ (TODO(CONFIRM)).
-2. **Ngưỡng heuristic UC02/UC05** (10×530/60s, 100×S0/10s). Chạy thật: UC02 **không báo** với 2 đợt tấn công 10 kết nối (SO không có `ftp.log`; kết nối dài 8,7–10,7 s nhưng chỉ đếm ≤ 10 s; cửa sổ 60 s chia đôi đợt). Đề xuất: nâng giới hạn độ dài lên 15 s và đổi sang cửa sổ trượt 60 s, giữ ngưỡng 10; thử thêm với FTP bình thường để đo báo nhầm.
+2. ~~Ngưỡng heuristic UC02/UC05?~~ Đã chốt 2026-12-03: UC02 dùng alert Suricata làm nguồn chính, heuristic Zeek chỉ phụ (DECISIONS D12). Ngưỡng UC05 vẫn chưa thử thật.
 3. ~~Python 3.14 thay 3.11?~~ Đã chốt: runtime là Python 3.10.12 trên VM5.
 7. ~~Sửa 23 lỗi mypy?~~ Đã sửa.
 8. ~~Bật VM5 và Security Onion?~~ Đã bật.
