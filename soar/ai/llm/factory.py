@@ -6,6 +6,8 @@ import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+import httpx
+
 from soar.ai.llm.anthropic import AnthropicClient
 from soar.ai.llm.base import LLMClient
 from soar.ai.llm.fake import FakeLLMClient
@@ -33,7 +35,10 @@ def _why_fake(settings: Settings, env: Mapping[str, str], key_env: str) -> str |
 
 
 def select_llm(
-    settings: Settings, fake: Callable[[str, str], str], env: Mapping[str, str] | None = None
+    settings: Settings,
+    fake: Callable[[str, str], str],
+    env: Mapping[str, str] | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> LLMChoice:
     """``fake`` answers for the offline client (normally the rule-based triage of the current bundle)."""
     env = os.environ if env is None else env
@@ -51,6 +56,7 @@ def select_llm(
             settings.llm_model,
             key_env,
             settings.llm_timeout_seconds,
+            transport=transport,
             max_retries=settings.llm_max_retries,
             retry_base_seconds=settings.llm_retry_base_seconds,
             retry_max_seconds=settings.llm_retry_max_seconds,
