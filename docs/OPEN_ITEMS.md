@@ -33,9 +33,11 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | Giới hạn: rule SOAR được nạp lại sau reboot (nếu bạn lưu iptables) không còn timer trên VIC; chỉ VM5 còn sống mới gỡ | `scripts/soar_contain.sh`, `user_run_vic.sh` chỉ cảnh báo `netfilter-persistent` | đừng lưu iptables khi đang có rule SOAR | Chấp nhận tạm |
 | Giới hạn: hai script chạy bằng root nằm trong home user thường; ai sửa được thư mục đó thì sửa được thứ root chạy | `~/soar-deploy/new`, `~/soar-vic` | xem lại file trước khi `sudo bash`; không cho người khác ghi | Chấp nhận |
 | `user_run_vic.sh`: đăng nhập SSH thật từ VM5 qua `from=`/`command=`, `sudo -l` thật, `userdel` với home thuộc root | `scripts/user_run_vic.sh` | `CHECKLIST_CUOI.md` phần C | Chưa xác minh |
-| Nút ↩️ Gỡ chặn trên Telegram thật | `soar/telegram` | chạy lại `user_run_vm5.sh`, tạo action mới, duyệt rồi bấm nút | Chưa thử |
-| `vm5-egress.sh` chặn Telegram/Groq tới 10 phút khi một lần phân giải tên lỗi (suy ra từ script + giờ khôi phục; chưa xem bộ nftables lúc lỗi) | `/usr/local/sbin/vm5-egress.sh` | lúc lỗi: `sudo nft list set inet vm5 allow4` rồi so với `dig +short api.telegram.org` | CAU_HOI 33 |
+| Nút ↩️ Gỡ chặn trên Telegram thật | `soar/telegram` | — | **ĐÃ XÁC MINH** 2026-12-04 03:23 (DRY-RUN); còn "Từ chối" và "Thêm ngữ cảnh" bản mới |
+| `vm5-egress.sh`: đã sửa để dùng IP cũ khi phân giải lỗi (áp 2026-12-04 03:01) | `/usr/local/sbin/vm5-egress.sh` | `journalctl -u vm5-egress` có dòng "không phân giải được" mà Telegram vẫn thông | Đã áp; nhánh lỗi chưa gặp trên máy thật |
 | Nghỉ khi quá tải (D37) trên lab thật | `soar/ai/llm/openai_compat.py` | cần một đợt LLM trả 503/quá hạn khi có tấn công | Chưa gặp |
-| Groq gói free: 8000 token/phút (header đo 2026-12-04), bundle thật khoảng 6000 token | `config/settings.yaml` | đếm `triage_ok`/`triage_fallback` sau lần tấn công tới | Đạt với bằng chứng giả cỡ thật; chưa xác minh với cảnh báo thật |
+| Groq gói free: 8000 token/phút; một bundle thật dùng 7079 | `config/settings.yaml` | đếm `triage_fallback` khi có hai đợt tấn công sát nhau | Một đợt thật đạt (2026-12-04); hai đợt sát nhau chưa thử |
 | Groq trả HTTP 400 `json_validate_failed` thì không có lượt sửa, dùng luôn luật dự phòng (1/7 lần đo) | `soar/ai/llm/openai_compat.py` | đếm trong audit; nhiều thì đưa `failed_generation` vào lượt sửa của validator | Chưa làm |
 | Nhiều dòng "cùng nguồn" nối vào một tin duyệt: `progress()` giữ phần cuối nên có thể cắt mất đầu tin (tên rule, IP) | `soar/telegram/bot.py` | tấn công kéo dài, xem tin trên Telegram | Chưa làm |
+| Kho RAG chứa kết quả mong đợi của UC01–UC07 (rò rỉ đáp án) | `config/rag_sources.yaml` | xem đoạn được trích trong tin "Phân tích AI" | Chờ CAU_HOI 35 |
+| `mitre_downgraded` xuất hiện ở lần chạy thật và các lần đo Groq: nghi prompt chưa nói rõ `basis` phải chứa `item_id` | `soar/ai/prompt.py` | sửa prompt rồi đo lại | Chưa làm |

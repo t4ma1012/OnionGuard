@@ -274,3 +274,24 @@ Giờ dưới đây là UTC (giờ VN = UTC+7). Nguồn: `/var/log/soar/audit.js
 
 ### Chưa kiểm
 - Groq với cảnh báo thật; nút bấm mới và script sửa firewall trên máy thật; nút "Gỡ chặn".
+
+## Đợt 8 — 2026-12-04, đợt tấn công thật đầu tiên với Groq (DRY-RUN)
+
+Người dùng chạy `user_fix_egress.sh` (03:01:19), khởi động lại dịch vụ (03:01:24) và chạy bước B. Giờ VN. Nguồn: audit, `actions.db`, journal, `/var/lib/vm5-egress` trên VM5.
+
+| Giờ | Việc |
+|---|---|
+| 03:04:56 → 03:05:24 | 8 cảnh báo FTP brute force |
+| 03:10:28 | gộp thành 1 bundle |
+| 03:10:32 | `triage_ok` lần gọi đầu, 4 s, `openai/gpt-oss-20b` (in 4990 + out 2089 = 7079 token, hạn mức 8000/phút); `brute-force-ftp`, đề xuất chặn; tạo `ACT-20261203-0c7aafa0` (cảnh báo: `mitre_downgraded`) |
+| 03:22:53, 03:22:56 | "Bằng chứng", "Phân tích AI": trả lời tới Telegram |
+| 03:23:02 | "Duyệt" (còn khoảng 2,5 phút trước hạn 15 phút): policy cho phép, DRY-RUN, `active` |
+| 03:23:08 | "↩️ Gỡ chặn": `rolled_back` (lần đầu chạy trên lab thật) |
+
+- Không còn tin nào chờ gửi; từ lúc khởi động lại dịch vụ không tự restart.
+- Firewall: đã lưu IP cho 4 đích; từ 03:03 journal chưa ghi lần phân giải lỗi nào, nên **nhánh dùng IP cũ chưa chạy trên máy thật**.
+- "Ngưỡng 5 lần/300 giây" trong phân tích AI **có trong bằng chứng** (nội dung rule Suricata ở `raw_excerpt`).
+- Chưa thử: "Thêm ngữ cảnh" (bản mới), "Từ chối", chặn thật trên VIC.
+
+### Phát hiện: kho tài liệu RAG chứa đáp án
+AI trích `docs/spec/02_SECURITY_ONION_AI_SOAR_2.md` dòng 1043-1049. Dòng 1045 là **kết quả mong đợi** của UC02: `label=brute-force-ftp`, đề xuất `propose_contain_ip` kèm IP. `config/rag_sources.yaml` đưa các mục UC01–UC07 của spec vào kho. Vì vậy nhãn và đề xuất của AI ở các UC này **không dùng được làm bằng chứng AI phân tích đúng** (rò rỉ đáp án). Policy và bước duyệt không phụ thuộc RAG. Chờ quyết: CAU_HOI 35.

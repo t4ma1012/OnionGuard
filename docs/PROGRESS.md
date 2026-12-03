@@ -1,5 +1,6 @@
 # Tiến độ (mới nhất ở trên)
 ngày giờ | task | ai làm | kết quả | file
+2026-12-04 03:30 | Đối chiếu đợt tấn công bước B với Groq; phát hiện kho RAG chứa đáp án UC | Người dùng chạy; Claude kiểm (chỉ đọc) | đạt DRY-RUN: 8 cảnh báo gộp 1, AI 4 s, Duyệt và Gỡ chặn chạy; chờ CAU_HOI 35 | docs/BAO_CAO_VM5_THAT.md, docs/OPEN_ITEMS.md
 2026-12-04 03:02 | Review diff, sửa 3 lỗi (lượt sửa AI bị 429 làm mất cảnh báo, ...); chép VM5 | Claude + Gemini:hydrogen/high (review); Codex lỗi đăng nhập | đạt: 467 test WSL + VM5, ruff, mypy; commit 7904ac9 | soar/ai/triage.py, soar/smoke_live.py, scripts/user_fix_egress.sh, docs/critiques/review-cuoi-gemini-2026-12-04.md
 2026-12-04 02:48 | Đổi LLM sang Groq openai/gpt-oss-20b, đo 8 lần gọi bằng chứng giả trên VM5 | Claude | smoke 4/5 (1 lỗi json_validate_failed), UC02 + cỡ thật 2/2 đạt; 8000 token/phút; commit 1ceea99; chưa khởi động lại dịch vụ | config/settings.yaml, docs/BAO_CAO_VM5_THAT.md
 2026-12-04 02:45 | Nút bấm không phản hồi: trả lời qua outbox; script sửa firewall egress cho người dùng chạy | Claude | đạt với lệnh giả; chưa thử máy thật; commit 73f8939, b6db636 | soar/telegram/bot.py, scripts/user_fix_egress.sh, tests/safety/test_egress_fix.py
