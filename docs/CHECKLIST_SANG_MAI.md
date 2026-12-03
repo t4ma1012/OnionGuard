@@ -1,68 +1,33 @@
-# Checklist sáng mai — làm đúng theo thứ tự (bạn tự chạy)
+# Checklist — các bước còn lại (bạn tự chạy)
 
-Claude **chưa** SSH vào VM nào, **chưa** đọc file bí mật, **chưa** gọi Gemini hay Telegram thật. Mọi thứ mới chạy
-trên fixture trong WSL. Gặp bước không đạt thì dừng ở đó.
+Đã xong ngày 2026-12-03 (chi tiết: `BAO_CAO_VM5_THAT.md`): firewall, code mới trong `/opt/soar/app`, 361 test trên
+Python 3.10.12, Gemini `gemini-3.5-flash-lite`, Telegram gửi/nhận/sửa tin, `analysts.yaml` trên VM5.
+Dịch vụ `soar-app` **chưa** cài. Executor mặc định DRY-RUN.
 
-## 0. Chuẩn bị
+## 1–4. Cài dịch vụ (trên VM5, cần root)
 
-- [ ] Chụp **snapshot VM5** trong VMware.
-- [ ] Chọn tên model Gemini trong tài khoản của bạn (Claude không đoán tên).
-- [ ] Mở bot trên Telegram, bấm **Start**, gửi một tin bất kỳ (để bước 1 thấy ID của bạn).
-
-## 1. Lấy Telegram user ID (trên máy bạn có Internet, không phải VM5)
+Chụp snapshot VM5 trước. Code đã nằm sẵn trong `/opt/soar/app`, **không** chép lại.
 
 ```bash
-read -rs T; curl -s "https://api.telegram.org/bot$T/getUpdates"; unset T
+cd /tmp
+# dịch vụ chỉ được đọc code, cấu hình và venv
+sudo sh -c 'cd /opt/soar/app && chown -R root:soar soar config docs scripts .venv && chmod -R u=rwX,g=rX,o= soar config docs scripts .venv'
+sudo chown root:soar /opt/soar /opt/soar/app && sudo chmod 750 /opt/soar /opt/soar/app
+sudo install -d -o soar -g soar -m 750 /var/lib/soar/app /var/log/soar
+sudo install -o root -g root -m 644 /opt/soar/app/scripts/soar-app.service /etc/systemd/system/soar-app.service
+sudo systemd-analyze verify /etc/systemd/system/soar-app.service
+sudo systemctl daemon-reload
+sudo systemctl start soar-app
+sudo journalctl -u soar-app -n 30 --no-pager
 ```
 
-Tìm `"from":{"id":<số>` và `"chat":{"id":<số>,"type":"private"}`. Không dán output hay URL có token vào chat.
-Làm bước này **trước** khi dịch vụ chạy (dịch vụ sẽ nhận mất các update).
+(`sudo sh -c 'cd ...'` cần thiết vì user của bạn không vào được `/opt/soar`.)
 
-## 2. Chép code mới sang VM5 (WSL, thư mục dự án)
+## 5. Kiểm tra dịch vụ
 
-```bash
-tar --exclude=__pycache__ -cf - soar config scripts docs/spec docs/DECISIONS.md requirements.lock \
-  | ssh lab-vm5-ai-soar 'rm -rf ~/soar-deploy/new && mkdir -p ~/soar-deploy/new && tar -xf - -C ~/soar-deploy/new'
-```
-
-## 3. Kiểm tra bí mật và mở egress (trên VM5)
-
-```bash
-cd ~/soar-deploy/new/scripts
-sudo bash morning_vm5.sh --dry-run
-```
-
-- [ ] Mục 1 `[OK]`: `/etc/soar/secrets.env` đúng quyền, đúng hai biến `GEMINI_API_KEY`, `TELEGRAM_BOT_TOKEN`.
-- [ ] Mục 2: xem các dòng sẽ thêm. Nếu báo **không nhận ra định dạng**: script không sửa gì; tự thêm hai tên miền
-      theo đúng kiểu của file, hoặc gửi nội dung `egress.conf` cho Claude.
-- [ ] Mục 3: trên VM5, `egress.conf` được `/usr/local/sbin/vm5-egress.sh` đọc, chạy bởi `vm5-egress.service`:
-
-```bash
-sudo bash morning_vm5.sh --apply-unit vm5-egress.service
-```
-
-- [ ] Lần chạy cuối phải ra `KẾT QUẢ: đạt.`: hai đích mới tới được, `1.1.1.1`, `8.8.8.8`, `example.com`,
-      `api.openai.com` bị chặn, `ip_forward = 0`.
-
-## 4. Cài code và điền cấu hình (trên VM5)
-
-Làm `scripts/install_soar_app.md` **mục 2 và 3**:
-
-- [ ] `config/settings.yaml`: `llm_model: "<tên model Gemini>"`.
-- [ ] `config/analysts.yaml`:
-
-```yaml
-language: vi
-analysts:
-  - {user_id: <số from.id>, chat_id: <số chat.id>, role: senior_analyst}
-```
-
-## 5. Chạy dịch vụ ở DRY-RUN
-
-Làm `scripts/install_soar_app.md` **mục 4**.
-
-- [ ] Log có `LLM=openai_compat:<model>; Telegram=on; analysts=1; executor=DRY-RUN`.
-- [ ] Không có `telegram_delivery_failed` hay `loop_error` lặp lại.
+- [ ] Log có `LLM=openai_compat:gemini-3.5-flash-lite; Telegram=on; analysts=1; executor=DRY-RUN`.
+- [ ] Không có `telegram_delivery_failed` hay `loop_error` lặp lại. Bảng lỗi thường gặp: `scripts/install_soar_app.md` mục 4.
+- [ ] Sau bước này, cập nhật code cần quyền root (Claude chỉ có `sudo -u soar` sẽ không ghi được nữa).
 
 ## 6. Thử đầu-cuối với tấn công thật trên lab
 
@@ -85,10 +50,10 @@ Làm `scripts/install_soar_app.md` **mục 4**.
 
 Không điền model: LLM giả. Không điền người duyệt: không ai duyệt được. Không làm bước 7: không rule nào được áp.
 
-## Chưa kiểm chứng (có thể phải sửa sáng mai)
+## Chưa kiểm chứng
 
-- Gemini endpoint tương thích OpenAI có nhận `response_format=json_object` và `max_tokens` với model bạn chọn.
+- Unit systemd chạy thật trên VM5 (mới qua `systemd-analyze verify` bằng user `soar`), nhất là bật/tắt live bằng drop-in.
+- Dịch vụ đọc log SO thật rồi gửi Gemini/Telegram (smoke chỉ dùng cảnh báo giả).
 - Firewall cho phép theo IP, làm mới mỗi 10 phút; IP của Gemini đổi thường xuyên nên có thể lúc được lúc không.
-- Unit systemd trên VM5, nhất là lệnh bật/tắt live bằng `systemctl edit`.
-- Python 3.10.12 của VM5 (đã kiểm trên 3.10.22).
-- Bật LLM thật nghĩa là tóm tắt log lab (đã che dữ liệu nhạy cảm) rời mạng lab, tới Google và Telegram.
+- Gemini quá tải (503) thì tin Telegram dùng phân tích theo luật và ghi rõ.
+- Bật dịch vụ nghĩa là tóm tắt log lab (đã che dữ liệu nhạy cảm) rời mạng lab, tới Google và Telegram.

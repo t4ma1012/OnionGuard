@@ -1,7 +1,8 @@
 # Chạy thật trên VM5 — 2026-12-03
 
-**Trạng thái: DỪNG ở bước 3.** Gọi Gemini lỗi HTTP 503 hai lần (quy tắc: một bước lỗi 2 lần thì dừng và báo).
+**Trạng thái (đợt 2 cùng ngày): Gemini, Telegram và review Codex đã xong. Còn lại: bạn chạy các lệnh root để cài dịch vụ.**
 Dịch vụ `soar-app` **chưa** được cài hay chạy. Không rule nào được áp ở đâu cả.
+Phần từ đầu đến hết "Bước 3" là đợt 1 (dừng vì Gemini 503 hai lần).
 
 ## Quyền và giới hạn đã giữ
 - Chỉ SSH `lab-vm5-ai-soar` (user `t4ma`, dùng `sudo -n -u soar`); không dùng sudo root, không SSH máy khác.
@@ -50,14 +51,42 @@ Lần 2 (đổi sang `gemini-3.5-flash`): cùng lỗi `status=503`, exit 1.
 - Client chỉ thử lại khi 429 (đúng yêu cầu cũ), không thử lại 503.
 - `llm_model` trong `config/settings.yaml` vẫn là `TODO(CONFIRM)`: chưa model nào gọi được.
 
-## Chưa làm
-| Việc | Ghi chú |
-|---|---|
-| `smoke_live --telegram` | cần ghi `analysts.yaml` trên VM5 (ID bạn đã gửi) và bạn bấm nút trong lúc chạy |
-| Bước 4: cài `soar-app.service` | chưa |
-| Bước 5: review Codex (câu 23) | chưa gửi gì |
-| Thử đầu-cuối, chặn thật | chưa |
+## Đợt 2
 
-## Đề xuất (chờ bạn quyết, xem `CAU_HOI.md` câu 25)
-1. Đợi 15–30 phút rồi thử lại `--llm`; kèm sửa nhỏ để công cụ in nội dung lỗi (đã che key) và client thử lại cả 503.
-2. Trong lúc chờ, làm tiếp Telegram, cài dịch vụ DRY-RUN và review Codex (không phụ thuộc Gemini).
+### Gemini (tối đa 3 model, 2 phút, cảnh báo giả)
+```
+gemini-3.8-flash      503, thử lại sau 2s, 5s, 15s, vẫn 503:
+   "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later." (UNAVAILABLE)
+gemini-3.5-flash-lite ok, 1 lần gọi, in=2526 out=672, 2852 ms, nhãn=brute-force-ftp đề xuất=none
+```
+`gemini-2.5-flash` không cần thử. Nguyên nhân 503: máy chủ Google quá tải model đó. Bạn chốt `gemini-3.5-flash-lite`.
+Chạy lại bằng cấu hình đã cài (không `--model`): ok, in=2511 out=836, 3124 ms; validator hạ một mục MITRE thiếu căn cứ
+(`mitre_downgraded`).
+
+### 429 và 503 trong code
+- 503: thử lại tối đa 3 lần (2s, 5s, 15s), log `llm_overloaded`, lỗi `LLMOverloaded`.
+- 429: chỉ thử lại đúng 1 lần khi máy chủ cho `Retry-After` ≤ 30s, còn lại bỏ ngay; log `llm_rate_limited`, lỗi `LLMRateLimited`.
+- Nội dung lỗi được in sau khi che key, bỏ ký tự điều khiển, cắt 300 ký tự.
+
+### Telegram
+`analysts.yaml` chỉ ghi trên VM5 (repo vẫn để rỗng). `smoke_live --telegram`: `đã gửi tới người duyệt #1` →
+`đã nhận nút bấm từ người duyệt: gửi, nhận và sửa tin đều chạy`, exit 0.
+
+### Review Codex
+`gpt-6.2-astra`, chỉ đọc, sau khi quét bí mật. 12 phát hiện: sửa 8, sửa một phần 1, bác 2, chờ bạn 1.
+Chi tiết: `docs/critiques/review-buoc1-6-codex.md`.
+
+### Bản cuối trên VM5
+| Kiểm tra | Kết quả |
+|---|---|
+| Test trên Python 3.10.12 | **361 passed** (46.33 s) |
+| `systemd-analyze verify` (user `soar`) | exit 0; chỉ cảnh báo quyền thực thi của file nguồn (lệnh `install -m 644` khắc phục) và một unit netplan không liên quan |
+| `/opt/soar/test` | đã xóa |
+| `soar-app` | `inactive` (chưa cài) |
+
+### Việc của bạn
+Chạy khối lệnh root trong `docs/CHECKLIST_SANG_MAI.md` mục "1–4", rồi dán log.
+
+### Chưa kiểm
+Unit chạy thật; luồng log SO thật → Gemini → Telegram; chặn thật trên VIC; các bản sửa sau review chưa được review lại;
+không có review Gemini.
