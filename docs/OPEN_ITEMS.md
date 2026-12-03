@@ -34,3 +34,5 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | Giới hạn: rule SOAR được nạp lại sau reboot (nếu bạn lưu iptables) không còn timer trên VIC; chỉ VM5 còn sống mới gỡ | `scripts/soar_contain.sh`, `user_run_vic.sh` chỉ cảnh báo `netfilter-persistent` | đừng lưu iptables khi đang có rule SOAR | Chấp nhận tạm |
 | Giới hạn: hai script chạy bằng root nằm trong home user thường; ai sửa được thư mục đó thì sửa được thứ root chạy | `~/soar-deploy/new`, `~/soar-vic` | xem lại file trước khi `sudo bash`; không cho người khác ghi | Chấp nhận |
 | `user_run_vic.sh`: đăng nhập SSH thật từ VM5 qua `from=`/`command=`, `sudo -l` thật, `userdel` với home thuộc root | `scripts/user_run_vic.sh` | `CHECKLIST_CUOI.md` phần C | Chưa xác minh |
+| Nút ↩️ Gỡ chặn trên Telegram thật | `soar/telegram` | chạy lại `user_run_vm5.sh`, tạo action mới, duyệt rồi bấm nút | Chưa thử |
+| Triage tuần tự: nhiều alert cùng nguồn làm chậm hàng đợi khi LLM chậm | `soar/app.py` | CAU_HOI 32 | Quan sát trên lab thật 2026-12-03 |

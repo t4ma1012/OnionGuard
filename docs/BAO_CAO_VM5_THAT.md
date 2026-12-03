@@ -1,6 +1,36 @@
 # Chạy thật trên VM5 — 2026-12-03
 
-## Đợt 4 (22:00–22:30 giờ VN) — mới nhất
+## Đợt 5 (22:28–22:50 giờ VN): chạy đầu-cuối DRY-RUN với tấn công thật — mới nhất
+
+Bạn chạy `user_run_vm5.sh` (đạt) và cho phép Claude SSH đúng `lab-kali` để chạy `curl` thử FTP rồi `hydra` trong
+`CHECKLIST_CUOI.md`, đích duy nhất `10.10.10.20:21`. Trên VM5 Claude chỉ đọc. Không rule nào được áp.
+
+| Mắt xích | Bằng chứng (giờ UTC, audit VM5) | Kết quả |
+|---|---|---|
+| Tấn công | hydra từ Kali 15:33:08–15:33:44, 40 lần thử, 0 mật khẩu đúng | đã chạy |
+| Alert | Suricata 2002383, sự kiện đầu 15:33:12; 8 alert, DLQ 0 | đạt |
+| Chờ Zeek | `alert_deferred` 300 s, `bundle_built` từ 15:38:24 | đạt |
+| Đúng kẻ tấn công | alert có `src` là VIC:21; hệ thống suy ra `attacker=10.10.10.10` (Kali), `victim=10.10.10.20` theo Zeek `orig_h` | **đúng** |
+| Bằng chứng | alert + 17 phiên FTP trong `conn.log`; không có `ftp.log`, không có PCAP (ghi vào mục "Thiếu") | đạt |
+| Triage | tin được duyệt dùng **luật cố định** vì Gemini quá hạn; cả đợt: 1/8 lần Gemini trả lời (33,5 s), 7/8 lỗi (`ReadTimeout` 30 s hoặc 503); 18 lần `llm_overloaded` | **Gemini gần như không dùng được** |
+| Đề xuất | `ACT-20261203-44e076b3`, chặn `10.10.10.10` 30 phút, 7 alert sau gộp vào cùng action | đạt |
+| Tin Telegram | action tạo 15:38:54 (khoảng 5 phút 46 giây sau khi bắt đầu tấn công); tin ghi rõ không phải AI | đạt |
+| Duyệt | bạn bấm Phân tích AI 15:39:33, Bằng chứng 15:39:45, Duyệt 15:39:53; `policy_allowed` | đạt |
+| Dry-run | `dry_run would_block=10.10.10.10`, action `active` đến 16:09:53, `[DRY-RUN, không có rule nào được áp]` | đạt |
+| Dịch vụ | `active`, `NRestarts=0`, chuỗi audit hợp lệ | đạt |
+| Tự hết hạn lúc 16:09:53 | chưa tới giờ khi viết báo cáo | **chưa kiểm** |
+
+Lỗi của Claude trong đợt này: lệnh theo dõi tìm sai tên sự kiện audit nên không gửi được dòng nhắc "đã tới lúc bạn
+bấm nút Duyệt"; bạn tự thấy tin và bấm.
+
+**Thêm theo đề xuất của bạn:** nút **↩️ Gỡ chặn** cho action đang `active` (D34, commit `6c471aa`): 446 test đạt trên
+Python 3.10.12 của VM5 và WSL; đã chép sang VM5, **dịch vụ chỉ dùng sau khi chạy lại `user_run_vm5.sh`**. Chưa thử
+trên lab thật, chưa có review của model khác.
+
+Trên lab thật đã thử thêm được: TC10 (không có PCAP, luồng vẫn chạy và ghi thiếu); TC15 chỉ phần "LLM lỗi thì dùng
+luật", chưa có trả lời sai schema.
+
+## Đợt 4 (22:00–22:30 giờ VN)
 
 Bạn cho phép gửi code cho Codex. Không rule nào được áp, không bật `SOAR_EXECUTOR_LIVE`, không sudo root, không SSH
 máy nào ngoài VM5, không đọc file bí mật.
@@ -52,7 +82,7 @@ thật không đổi.
 | 07 rollback thất bại | 2/2 | Chưa |
 | 08 rule bị sửa tay | 2/2 | Chưa |
 | 09 thiếu bằng chứng | 1/1 | Chưa |
-| 10 không có PCAP | 2/2 | Chưa |
+| 10 không có PCAP | 2/2 | **Đã** (đợt 5, tin Telegram thật) |
 | 11 chặn mạng bảo vệ | 6/6 | Chưa |
 | 12 nhầm mgmt/lab IP | 2/2 | Chưa |
 | 13 thiếu thông tin đích | 5/5 | Chưa |

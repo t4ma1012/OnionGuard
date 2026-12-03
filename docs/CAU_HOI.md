@@ -30,5 +30,5 @@
 28. ~~Review~~ Đã trả lời: có; đã chạy (xem câu 29).
 29. ~~Codex chưa review~~ Đã chạy 2026-12-03 sau khi bạn cho phép: 2 vòng, 13 + 9 phát hiện, đã xử lý (`critiques/review-user-scripts-codex.md`). Bản sửa vòng 2 chưa được review lại.
 30. **Trước khi bật chặn thật, có đưa `/opt/soar/app` về `root` chỉ-đọc không?** Với `soar:soar`, ai chạy được lệnh bằng `soar` ngoài dịch vụ (hiện gồm cả Claude qua `sudo -u soar`) sửa được code, policy và danh sách người duyệt. Đề xuất: giữ như hiện tại khi còn DRY-RUN; trước khi bật LIVE thì đổi về `root:soar` hoặc thu hồi quyền `sudo -u soar` của Claude. Mặc định: giữ.
-31. **Giữ `gemini-3.1-flash-lite`?** Lần thử đạt nhưng sau 3 lần 503 (mất 45 giây); `gemini-3.5-flash-lite` sáng nay trả lời trong khoảng 3 giây và chính Google gợi ý trong lỗi 404. Đề xuất: đổi sang 3.5-flash-lite nếu tin cảnh báo hay phải dùng phân tích theo luật. Mặc định: giữ theo luật bạn đặt.
-
+31. **Đổi model Gemini?** Lần chạy thật 2026-12-03: `gemini-3.1-flash-lite` chỉ trả lời 1/8 lần (33,5 s; còn lại quá hạn 30 s hoặc 503), tin được duyệt phải dùng luật cố định. Đề xuất: đổi sang `gemini-3.5-flash-lite` (sáng cùng ngày trả lời khoảng 3 s với cảnh báo giả; chưa thử với log thật). Mặc định: giữ.
+32. **Alert đã có action mở thì có cần gọi LLM nữa không?** 8 alert cùng nguồn gọi LLM 8 lần, lần lượt, mất khoảng 5 phút; alert của kẻ tấn công khác phải xếp hàng sau. Đề xuất: bỏ qua LLM khi cùng cặp kẻ tấn công/nạn nhân đã có action mở, chỉ gắn thêm alert. Mặc định: giữ.
