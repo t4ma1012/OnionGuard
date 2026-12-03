@@ -1,5 +1,6 @@
 # Tiến độ (mới nhất ở trên)
 ngày giờ | task | ai làm | kết quả | file
+2026-12-03 09:05 | Bước 4: scripts/morning_vm5.sh (dry-run, sao lưu egress, không in key) | Claude | đạt: 328 test pass (19 cho script, lệnh hệ thống giả lập); chưa chạy trên VM5, định dạng egress.conf thật chưa biết | scripts/morning_vm5.sh, tests/safety/test_morning_script.py
 2026-12-03 09:02 | Bước 3: soar/app.py chạy liên tục, an toàn khi tắt đột ngột | Claude | đạt: 309 test pass, ruff + mypy sạch; sửa lỗi mất alert (test fail khi bỏ bản sửa); chỉ chạy trên fixture | soar/app.py, soar/telegram/bot.py, soar/response/workflow.py, soar/integration/
 2026-12-03 08:57 | Bước 2: client Telegram Bot API thật + long-polling, bỏ qua người lạ | Claude | đạt: 289 test pass, ruff + mypy sạch; test bằng máy chủ giả, chưa gọi Telegram thật | soar/telegram/bot_api.py, poller.py, bot.py
 2026-12-03 08:55 | Bước 1: chọn LLM theo cấu hình (Gemini OpenAI-compatible, thử lại 429) | Claude | đạt: 282 test pass, ruff + mypy sạch (Python 3.10.22); chưa gọi Gemini thật | soar/ai/llm/factory.py, openai_compat.py, config/settings.yaml
