@@ -1,6 +1,24 @@
 # Chạy thật trên VM5 — 2026-12-03
 
-## Đợt 3 (tối, giờ UTC) — mới nhất
+## Đợt 4 (22:00–22:30 giờ VN) — mới nhất
+
+Bạn cho phép gửi code cho Codex. Không rule nào được áp, không bật `SOAR_EXECUTOR_LIVE`, không sudo root, không SSH
+máy nào ngoài VM5, không đọc file bí mật.
+
+| Việc | Kết quả thật |
+|---|---|
+| Codex review 2 vòng | 13 + 9 phát hiện; đã sửa, trừ phần ghi "chấp nhận" trong `critiques/review-user-scripts-codex.md`; commit `5b40645`, `49e40f2` |
+| Test | **442 passed** trên Python 3.10.12 của VM5 (55 s) và trên WSL; ruff, `mypy --strict` sạch |
+| Chép vào `/opt/soar/app`, `~/soar-deploy/new`, `~/soar-deploy/vic` | sha256 khớp; bản cũ `app-20261203-221821.tgz` |
+| `smoke_live --check-keys` trên VM5 | Gemini nhận khóa, Telegram nhận token, mã 0 |
+| Dịch vụ đang chạy | `active`, `NRestarts=0`, **vẫn code cũ** (khởi động 16:57, model `gemini-3.5-flash-lite`), chưa bật cùng máy: `user_run_vm5.sh` chưa được chạy |
+| Lỗi trong log 24 giờ | chỉ `getUpdates` của Telegram: 15 `ConnectError`, 5 `ReadTimeout`, 3 `ConnectTimeout`, 1 `ReadError`; không có lỗi Gemini (chưa có alert nên dịch vụ chưa gọi) |
+| `curl` bằng user `soar`, không token | Telegram: 4/5 được (1–2 s), 1/5 quá hạn sau 7,7 s; Gemini: tới được. Nguyên nhân chập chờn **chưa xác minh** |
+
+Số pass theo TC01–TC15 ở bảng dưới lấy từ đợt 3 (`1d98c67`); bản mới chạy lại cả bộ đều đạt, trạng thái thử trên lab
+thật không đổi.
+
+## Đợt 3 (tối, giờ UTC)
 
 **Trạng thái:** bước 1, 2, 4 xong; bước 3 (Codex) **không chạy được**; bước 5 **chờ bạn**. Không rule nào được áp,
 `SOAR_EXECUTOR_LIVE` không bật, không SSH máy nào ngoài VM5, không sudo root, không đọc file bí mật.

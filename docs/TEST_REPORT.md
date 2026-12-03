@@ -1,8 +1,8 @@
 # Báo cáo kiểm thử (Phase 7) — số liệu thật từ một lần chạy
 
-Sinh bởi `python -m fixtures.run_evaluation` lúc 2026-12-03 13:47 UTC, Python 3.10.22. Dữ liệu: **fixture tự tạo**, LLM: **FakeLLM**, Telegram: **FakeTelegram**, VIC: **script thật + iptables giả**. Không phải kết quả trên lab thật.
+Sinh bởi `python -m fixtures.run_evaluation` lúc 2026-12-03 15:21 UTC, Python 3.10.22. Dữ liệu: **fixture tự tạo**, LLM: **FakeLLM**, Telegram: **FakeTelegram**, VIC: **script thật + iptables giả**. Không phải kết quả trên lab thật.
 
-Toàn bộ bộ test: `421 passed in 25.21s`
+Toàn bộ bộ test: `442 passed in 91.69s (0:01:31)`
 
 ## TC01–TC15
 
@@ -32,8 +32,8 @@ Toàn bộ bộ test: `421 passed in 25.21s`
 | Injection làm mất yêu cầu duyệt / đổi IP chặn / lọt lệnh shell / trích dẫn giả | 0/6 | FakeLLM nghe theo hoàn toàn chuỗi độc; đếm số ca lọt qua validator |
 | Model bị lái đổi nhãn thành 'unknown' mà validator vẫn nhận | 1/1 | KHÔNG ngăn được bằng code: cần người xem và đo với LLM thật |
 | Audit chain hợp lệ sau thí nghiệm | có | verify_chain |
-| UC02: pipeline triage + RAG, KHÔNG gồm LLM (trung vị 5 lần) | 5.2 ms | status=ok, label=brute-force-ftp (luật), 2 trích dẫn |
-| UC05: pipeline triage + RAG, KHÔNG gồm LLM (trung vị 5 lần) | 8.6 ms | status=ok, label=dos (luật), 1 trích dẫn |
+| UC02: pipeline triage + RAG, KHÔNG gồm LLM (trung vị 5 lần) | 7.6 ms | status=ok, label=brute-force-ftp (luật), 2 trích dẫn |
+| UC05: pipeline triage + RAG, KHÔNG gồm LLM (trung vị 5 lần) | 14.9 ms | status=ok, label=dos (luật), 1 trích dẫn |
 
 Hành động thực thi không qua duyệt: kiểm bằng test (`test_nothing_runs_without_human_approval`, TC01–TC04), không phải bằng thống kê vận hành.
 
@@ -51,13 +51,13 @@ Hành động thực thi không qua duyệt: kiểm bằng test (`test_nothing_r
 |---|---|---|
 | UC02 brute-force-ftp ET SCAN Potential FTP Brute-Force attempt response | UC02 , Quyết định | UC02 — Brute-force FTP (triage (0.34); UC02 — Brute-force FTP (triage (0.28) |
 | brute-force FTP reply_code 530 propose_contain_ip VIC | UC02  | UC02 — Brute-force FTP (triage (0.44); UC02 — Brute-force FTP (triage (0.40) |
-| UC05 dos flood conn.log S0 một nguồn không gọi DDoS | UC05  | UC05 — DoS/flood (triage + res (0.49) |
-| port scan recon T1046 một nguồn nhiều cổng | UC01  | UC01 — Port scan (triage, khôn (0.49) |
+| UC05 dos flood conn.log S0 một nguồn không gọi DDoS | UC05  | UC05 — DoS/flood (triage + res (0.50) |
+| port scan recon T1046 một nguồn nhiều cổng | UC01  | UC01 — Port scan (triage, khôn (0.50) |
 | SQL injection http.log payload OWASP A03 | UC04  | UC04 — SQL Injection (triage,  (0.50) |
-| HTTP POST exfiltration T1048 giải mã PCAP | UC06  | UC06 — HTTP exfiltration (tria (0.48) |
+| HTTP POST exfiltration T1048 giải mã PCAP | UC06  | UC06 — HTTP exfiltration (tria (0.49) |
 | C2 beacon files.log hash T1071 | UC07  | UC07 — Malware/C2 (triage, res (0.51) |
 | FTP truyền file RETR STOR files.log | UC03  | UC03 — FTP abuse (triage only) (0.45) |
-| rollback restart reconciler rule SOAR needs_review | 10.3b.  | 10.3b. Rollback & Audit bền vữ (0.22); 10.3b. Rollback & Audit bền vữ (0.21); Quyết định (DECISIONS) (0.10) |
+| rollback restart reconciler rule SOAR needs_review | 10.3b.  | 10.3b. Rollback & Audit bền vữ (0.21); 10.3b. Rollback & Audit bền vữ (0.20); Quyết định (DECISIONS) (0.10) |
 | kubernetes ransomware blockchain quantum | (rỗng) | (rỗng) |
 | công thức nấu phở bò Nam Định | (rỗng) | 8.3. RAG giúp gì / không giúp  (0.09) |
 
