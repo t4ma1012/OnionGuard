@@ -194,6 +194,7 @@ def test_telegram_check_beside_a_running_service_never_reads_updates(
     ("gemini", "telegram", "code"),
     [
         (200, 200, 0), (400, 200, 1), (200, 401, 1), (503, 200, 3), (429, 200, 3), (200, 502, 3), (503, 401, 1),
+        (404, 200, 3),
     ],
 )
 def test_check_keys_tells_a_refused_key_from_a_busy_server(
@@ -209,3 +210,19 @@ def test_check_keys_tells_a_refused_key_from_a_busy_server(
     assert smoke_live.main(args(tmp_path, "--check-keys"), {}, httpx.MockTransport(handle)) == code
     out = "".join(capsys.readouterr())
     assert KEY not in out and TOKEN not in out
+
+
+def test_check_keys_ignores_an_endpoint_left_in_the_environment(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SOAR_LLM_BASE_URL", "https://proxy.invalid/v1")
+    hosts: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        if request.url.host == "api.telegram.org":
+            return httpx.Response(200, json={"ok": True, "result": {}})
+        return httpx.Response(200, json={"data": []})
+
+    assert smoke_live.main(args(tmp_path, "--check-keys"), {}, httpx.MockTransport(handle)) == 0
+    assert hosts == ["generativelanguage.googleapis.com", "api.telegram.org"]

@@ -67,12 +67,15 @@ if [[ -L "$SECRETS" ]]; then
 elif [[ -f "$SECRETS" ]]; then
   mode=$(stat -c '%U:%G:%a' "$SECRETS")
   case "$mode" in
-    "root:$SERVICE_USER:640" | "root:$SERVICE_USER:440" | root:root:600 | root:root:400)
-      ok "$SECRETS $mode, không đọc nội dung" ;;
+    "root:$SERVICE_USER:640" | "root:$SERVICE_USER:440") ok "$SECRETS $mode, không đọc nội dung" ;;
     *)
       bad "$SECRETS đang là $mode: người khác có thể đọc hoặc sửa khóa (cần root:$SERVICE_USER:640)"
       stop_here "sửa chủ/quyền rồi chạy lại; không đổi gì" ;;
   esac
+  if [[ "$(ls -ld -- "$SECRETS" | cut -d' ' -f1)" == *+ ]]; then
+    bad "$SECRETS có ACL riêng (xem: getfacl $SECRETS; bỏ: setfacl -b)"
+    stop_here "bỏ ACL rồi chạy lại; không đổi gì"
+  fi
 else
   bad "$SECRETS không có: dịch vụ sẽ chỉ chạy chế độ dọn dẹp"
 fi
@@ -200,12 +203,15 @@ if out=$(as_soar .venv/bin/python -B -m soar.common.audit verify "$AUDIT" 2>&1);
 
 step "10. Gemini và Telegram có nhận khóa không (không in khóa)"
 rc=0
+unverified=""
 out=$(as_soar .venv/bin/python -B -m soar.smoke_live --check-keys --env-file "$SECRETS" --config config/settings.yaml 2>&1) || rc=$?
 mask <<<"$out"
 case "$rc" in
   0) ok "cả hai khóa được chấp nhận" ;;
   1) bad "có khóa bị từ chối hoặc thiếu" ;;
-  *) note "CHƯA xác minh được khóa (mạng, máy chủ bận hoặc user $SERVICE_USER không đọc được file)" ;;
+  3) note "CHƯA xác minh được khóa (mạng, máy chủ bận hoặc trả lời lạ): chạy lại script sau"
+     unverified=" Khóa API CHƯA được xác minh." ;;
+  *) bad "không kiểm được khóa (mã $rc)" ;;
 esac
 
 step "11. 15 dòng log cuối"
@@ -213,4 +219,4 @@ journalctl -u "$SERVICE" --since "@$since" -n 15 --no-pager | mask
 
 echo
 [[ "$failures" == 0 ]] || stop_here "xem các mục [LỖI]; gỡ: sudo systemctl disable --now $SERVICE"
-echo "KẾT QUẢ: đạt. Dịch vụ chạy DRY-RUN."
+echo "KẾT QUẢ: đạt. Dịch vụ chạy DRY-RUN.$unverified"

@@ -72,7 +72,7 @@ class FakeVictim:
             ('SYSTEMD_RUN="/usr/bin/systemd-run"', f'SYSTEMD_RUN="{systemd_run}"'),
             ('SYSTEMCTL="/usr/bin/systemctl"', f'SYSTEMCTL="{systemctl}"'),
             ('SUDO="/usr/bin/sudo"', f'SUDO="{sudo}"'),
-            ('LOCK="/run/soar_contain.lock"', f'LOCK="{root}/lock"'),
+            ('LOCKDIR="/run/soar_contain"', f'LOCKDIR="{root}/lockdir"'),
         ):
             assert old in source
             source = source.replace(old, new)

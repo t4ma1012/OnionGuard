@@ -3,7 +3,8 @@
 Claude **không** chạy bất kỳ lệnh nào dưới đây, không SSH vào VIC, không chặn IP nào.
 
 **Cách nhanh:** `scripts/user_run_vic.sh` làm mục 1–5, 7 (từ phía VIC) và 8 bằng một lệnh, xem
-`docs/CHECKLIST_CUOI.md` phần C. Dưới đây là cách làm tay và giải thích.
+`docs/CHECKLIST_CUOI.md` phần C. Dưới đây là cách làm tay và giải thích. Chọn **một** cách: script không đụng tới
+tài khoản `soar-exec` do bạn tạo tay (nó chỉ nhận tài khoản có ghi trong `/etc/soar-exec.installed`).
 
 Mục tiêu: VM5 SSH vào VIC (qua mạng quản trị `10.10.1.20`) bằng key, và **chỉ** chạy được đúng một script
 chặn/gỡ một IP lab trên card mạng lab của VIC. Đây là *endpoint containment* (chặn tại chính máy nạn nhân),
@@ -77,8 +78,8 @@ Trên VIC (dán dòng vừa xem vào chỗ `<PUBKEY>`):
 sudo install -d -o soar-exec -g soar-exec -m 0700 /home/soar-exec/.ssh
 echo 'from="10.10.1.30",command="/usr/local/sbin/soar_contain.sh gate",restrict,no-pty <PUBKEY>' \
   | sudo tee /home/soar-exec/.ssh/authorized_keys >/dev/null
-sudo chown -R root:soar-exec /home/soar-exec/.ssh
-sudo chmod 750 /home/soar-exec/.ssh && sudo chmod 640 /home/soar-exec/.ssh/authorized_keys
+sudo chown -R root:soar-exec /home/soar-exec          # cả home: soar-exec không thay được .ssh hay chèn .bashrc
+sudo chmod -R u=rwX,g=rX,o= /home/soar-exec
 ```
 
 `from=` chỉ nhận kết nối từ VM5; `command=` ép mọi phiên đi qua cổng kiểm tra của wrapper (chỉ chuyển đúng
@@ -149,7 +150,7 @@ và SSH quản trị VM5 → VIC vẫn vào được.
 
 ## 8. Gỡ hoàn toàn (trên VIC)
 
-Một lệnh: `sudo bash user_run_vic.sh --uninstall`. Làm tay:
+Một lệnh (nếu cài bằng script): `sudo bash user_run_vic.sh --uninstall`. Làm tay:
 
 ```bash
 # 0) dừng mọi timer hạn dùng của SOAR
@@ -162,7 +163,7 @@ done
 sudo iptables -S INPUT | grep -c 'SOAR-ACT-'       # 0
 # 2) thu hồi quyền và tài khoản
 sudo rm -f /etc/sudoers.d/soar-exec /usr/local/sbin/soar_contain.sh
-sudo userdel -r soar-exec
+sudo userdel soar-exec && sudo rm -rf /home/soar-exec   # home thuộc root nên "userdel -r" không tự xóa
 ```
 
 ## Hạn dùng ngay trên VIC
@@ -170,7 +171,8 @@ sudo userdel -r soar-exec
 - `add ... <phút>` hẹn timer `soar-ttl-<action_id>` **trước** khi thêm rule, nổ sau `<phút> + 2`.
 - Bình thường VM5 gỡ rule đúng hạn và hủy timer. Nếu VM5 chết hoặc mất mạng, VIC tự gỡ.
 - Gỡ lỗi (ví dụ card lab đổi địa chỉ) thì timer thử lại mỗi phút. Rule bị sửa tay (`rc=4`) thì không tự gỡ.
-- Gọi `add` lần nữa cho rule đang có **không** gia hạn.
+- Gọi `add` lần nữa cho rule đang có **không** gia hạn (nhưng nếu timer đã mất thì hẹn lại).
+- `add` và `remove` dùng chung khóa `/run/soar_contain.lock`, nên không xen nhau.
 
 Gỡ tay một rule và timer của nó (trên VIC):
 

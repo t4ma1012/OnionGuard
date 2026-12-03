@@ -25,7 +25,7 @@ SELF="/usr/local/sbin/soar_contain.sh"
 SUDO="/usr/bin/sudo"
 MAX_TTL_MIN=120
 TTL_GRACE_MIN=2                                      # bình thường VM5 gỡ trước; VIC chỉ là lưới an toàn
-LOCK="/run/soar_contain.lock"
+LOCKDIR="/run/soar_contain"                          # root 0700: người dùng khác không giữ khóa được
 LOCK_WAIT=30
 
 die() { echo "soar_contain: $2" >&2; exit "$1"; }
@@ -109,8 +109,11 @@ schedule_ttl() { # gỡ lỗi thì cứ 1 phút thử lại; "remove" thành cô
 
 # add và remove (kể cả do hẹn giờ gọi) không được xen nhau: nếu không, remove có thể hủy hẹn giờ ngay trước
 # khi add chèn rule, để lại rule không bao giờ tự gỡ
-exec 9>"$LOCK" || die 1 "khong mo duoc file khoa"
+umask 077
+mkdir -p "$LOCKDIR" || die 1 "khong tao duoc thu muc khoa"
+exec 9>"$LOCKDIR/lock" || die 1 "khong mo duoc file khoa"
 flock -w "$LOCK_WAIT" 9 || die 1 "dang co lenh khac chay, thu lai sau"
+[[ "$verb" != "add" || ! -e "$LOCKDIR/no-add" ]] || die 1 "dang go cai dat, khong nhan add"
 
 status=0
 rule_status || status=$?

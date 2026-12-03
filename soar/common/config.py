@@ -148,8 +148,8 @@ class Settings(BaseModel):
         return self
 
 
-def load_settings(path: str | Path = "config/settings.yaml") -> Settings:
-    """Load Settings from YAML *path* and apply SOAR_<FIELD> environment overrides."""
+def load_settings(path: str | Path = "config/settings.yaml", overrides: bool = True) -> Settings:
+    """Load Settings from YAML *path*; with *overrides*, apply SOAR_<FIELD> environment variables."""
     config_path = Path(path)
     if not config_path.exists():
         raise FileNotFoundError(f"Settings file not found: {config_path}")
@@ -158,7 +158,7 @@ def load_settings(path: str | Path = "config/settings.yaml") -> Settings:
         raise ValueError(f"Settings YAML must be a mapping: {config_path}")
 
     data: dict[str, Any] = dict(loaded)
-    for field_name in _ENV_OVERRIDABLE_FIELDS:
+    for field_name in _ENV_OVERRIDABLE_FIELDS if overrides else ():
         env_key = f"SOAR_{field_name.upper()}"
         env_val = os.environ.get(env_key)
         if env_val is not None and env_val != "":

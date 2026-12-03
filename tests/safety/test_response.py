@@ -606,6 +606,34 @@ def test_remove_racing_an_add_never_leaves_a_rule_without_expiry(tmp_path: Path)
     assert not victim.rules() or victim.timers()  # a DROP without a timer would never expire on the victim
 
 
+def test_the_lock_directory_is_private(tmp_path: Path) -> None:
+    victim = FakeVictim(tmp_path)
+    assert victim.sh("add", AID, "10.10.10.10", "30")[0] == 0
+    assert (tmp_path / "lockdir").stat().st_mode & 0o077 == 0
+
+
+async def test_stuck_reviews_are_asked_one_per_run(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    first = await env.activate()
+    store = env.flow.executor.store
+    second, _ = store.create_pending(
+        target_host_id=first.target_host_id, management_ip=str(first.management_ip), lab_ip=str(first.lab_ip),
+        block_src_ip="10.10.10.11", evidence_bundle_id=first.evidence_bundle_id, policy_id=first.policy_id,
+        approver_min_role=first.approver_min_role, duration_minutes=30, approval_ttl=timedelta(minutes=5),
+        now=env.clock.now, dry_run=False,
+    )
+    for action_id, state in ((first.action_id, ActionState.ACTIVE), (second.action_id, ActionState.PENDING)):
+        store.transition(action_id, state, state=ActionState.NEEDS_REVIEW, last_error="rollback failed 5 times: x")
+    env.victim.unreachable = True
+    calls = len(env.victim.calls)
+    await env.flow.reconcile()
+    assert len(env.victim.calls) == calls + 1
+    await env.flow.reconcile()  # the other one has its turn; the first waits ten minutes
+    assert len(env.victim.calls) == calls + 2
+    assert {c[1] for c in env.victim.calls[calls:]} == {first.action_id, second.action_id}
+
+
 def test_add_schedules_the_expiry_again_when_a_reboot_lost_it(tmp_path: Path) -> None:
     victim = FakeVictim(tmp_path)
     assert victim.sh("add", AID, "10.10.10.10", "30")[0] == 0

@@ -5,7 +5,7 @@
 ``--env-file`` is parsed here: only the two allow-listed names are taken, nothing is sourced, and no
 value, token-bearing URL or raw exception is ever printed. ``--llm`` sends a SYNTHETIC alert only.
 
-Exit code: 0 ok · 1 failed · 2 usage or missing secret/config · 3 host unreachable or busy.
+Exit code: 0 ok · 1 failed · 2 usage or missing secret/config · 3 no verdict (network, busy, odd reply).
 """
 
 from __future__ import annotations
@@ -97,13 +97,12 @@ async def list_models(
         return UNREACHABLE
     if resp.status_code != 200:
         print(f"HTTP {resp.status_code}: {_mask(resp.text, env)[:300]}")
-        busy = resp.status_code == 429 or resp.status_code >= 500  # says nothing about the key
-        return UNREACHABLE if busy else FAILED
+        return FAILED if resp.status_code in (400, 401, 403) else UNREACHABLE  # only these judge the key
     try:
         ids = sorted(str(m["id"]) for m in resp.json()["data"])
     except (ValueError, KeyError, TypeError):
         print("trả lời không đúng dạng danh sách model")
-        return FAILED
+        return UNREACHABLE
     if show:
         print(f"{len(ids)} model:")
         for model in ids:
@@ -331,7 +330,8 @@ def main(
         return USAGE
     env.update(loaded)  # the LLM client reads its key from the process environment
     try:
-        settings = load_settings(args.config)
+        # a key check goes only where the installed file says, never to a URL left in the environment
+        settings = load_settings(args.config, overrides=not args.check_keys)
         if args.list_models:
             return asyncio.run(list_models(settings, env, transport))
         if args.check_keys:

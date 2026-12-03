@@ -46,14 +46,15 @@ class Reconciler:
         ex = self.executor
         async with ex.lock:
             changed: list[StoredAction] = []
+            stuck: list[StoredAction] = []
             if ex.live:  # reviews that still need their rule removed go back to the normal rollback path
                 for a in ex.store.list(ActionState.NEEDS_REVIEW):
                     if a.last_error == NOT_LIVE or (a.last_error == APPLIED_UNCONFIRMED and self._due(a)):
                         ex.move(a.action_id, a.state, "review_resumed", state=ActionState.ACTIVE, last_error=None)
-                    elif (a.last_error or "").startswith(ROLLBACK_FAILED):
-                        closed = await self._close_if_gone(a)
-                        if closed.state != a.state:
-                            changed.append(closed)
+                    elif (a.last_error or "").startswith(ROLLBACK_FAILED) and (
+                        a.next_retry_at is None or ex.clock() >= a.next_retry_at
+                    ):
+                        stuck.append(a)
             states = [ActionState.EXECUTING, ActionState.ACTIVE]
             if not cleanup_only:
                 states = [ActionState.PENDING, ActionState.APPROVED, *states]
@@ -68,6 +69,12 @@ class Reconciler:
                 newly_unknown = _unknown(after) and not _unknown(action)
                 if after.state != action.state or newly_unknown:
                     changed.append(after)
+            # After the due rollbacks, and one per run: a silent victim must not delay removing other rules.
+            if stuck:
+                oldest = min(stuck, key=lambda a: a.next_retry_at or a.created_at)
+                closed = await self._close_if_gone(oldest)
+                if closed.state != oldest.state:
+                    changed.append(closed)
             return changed
 
     def _due(self, a: StoredAction) -> bool:
@@ -76,8 +83,6 @@ class Reconciler:
     async def _close_if_gone(self, a: StoredAction) -> StoredAction:
         """An open review would block new proposals for this address long after the rule has gone."""
         ex = self.executor
-        if a.next_retry_at is not None and ex.clock() < a.next_retry_at:
-            return a
         try:
             status: RuleStatus | None = await ex.status(a)
         except Exception:  # still unreachable or a broken record: stays with the human

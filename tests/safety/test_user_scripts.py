@@ -107,6 +107,7 @@ esac''')
         put(bin_dir, "runuser", 'shift 3\nexec "$@"')
         put(bin_dir, "chown", f'echo "$@" >> {root}/chown.log')
         put(bin_dir, "find", "exit 0")
+        put(bin_dir, "ls", f'[[ ! -f {root}/acl ]] || {{ echo "-rw-r-----+ 1 root soar"; exit 0; }}\nexec /bin/ls "$@"')
         self.secrets_mode = root / "secrets-mode"
         put(bin_dir, "stat", f"cat {self.secrets_mode} 2>/dev/null || echo root:soar:640")
         put(bin_dir, "install", 'cp "${@: -2:1}" "${@: -1}"')
@@ -214,7 +215,10 @@ def test_vm5_refuses_readable_secrets_and_reports_refused_keys(tmp_path: Path) -
     vm = Vm5(tmp_path / "mode")
     vm.secrets_mode.write_text("root:soar:644\n")
     assert vm.run()[0] == 1 and vm.untouched()
-    for rc, code, text in ((1, 1, "khóa bị từ chối"), (3, 0, "CHƯA xác minh được khóa")):
+    vm = Vm5(tmp_path / "acl")
+    (vm.root / "acl").touch()
+    assert vm.run()[0] == 1 and vm.untouched()
+    for rc, code, text in ((1, 1, "khóa bị từ chối"), (3, 0, "Khóa API CHƯA được xác minh"), (2, 1, "không kiểm được")):
         vm = Vm5(tmp_path / f"keys{rc}")
         vm.key_check.write_text(str(rc))
         got, out = vm.run()
@@ -280,6 +284,7 @@ esac''')
         self.script = bundle / "user_run_vic.sh"
         self.script.write_text(rewrite(Path("scripts/user_run_vic.sh").read_text(encoding="utf-8"), {
             "WRAPPER": self.wrapper, "SUDOERS": self.sudoers, "EXEC_HOME": self.home, "MARKER": self.marker,
+            "LOCKDIR": self.victim.state.parent / "lockdir",
             "IPTABLES": self.victim.state.parent / "iptables", "SYSTEMD_RUN": self.victim.state.parent / "systemd-run",
             "HOSTKEY": root / "hostkey.pub", "TTL_WAIT": 60,
         }, bin_dir), encoding="utf-8")
@@ -360,6 +365,10 @@ def test_vic_gives_no_key_when_the_account_may_sudo_more(tmp_path: Path) -> None
     code, out = vic.run()
     assert code == 1 and "không chỉ là wrapper" in out, out
     assert not (vic.home / ".ssh/authorized_keys").exists() and vic.victim.rules() == []
+    vic.extra_sudo.unlink()
+    assert vic.run()[0] == 0 and (vic.home / ".ssh/authorized_keys").exists()
+    vic.extra_sudo.write_text("    (ALL) NOPASSWD: /usr/bin/id\n")  # appeared before a re-install
+    assert vic.run()[0] == 1 and not (vic.home / ".ssh/authorized_keys").exists()
 
 
 def test_vic_uninstall_leaves_a_rule_it_cannot_match_and_its_timer(tmp_path: Path) -> None:
@@ -371,3 +380,7 @@ def test_vic_uninstall_leaves_a_rule_it_cannot_match_and_its_timer(tmp_path: Pat
     code, out = vic.run("--uninstall")
     assert code == 1 and "chưa xóa wrapper/user" in out, out
     assert vic.victim.rules() == [odd] and vic.wrapper.exists() and vic.user.exists()
+    # a half-finished uninstall keeps refusing new blocks; installing again lifts that
+    late = ["bash", str(vic.wrapper), "add", AID, "10.10.10.10", "30"]
+    assert subprocess.run(late).returncode == 1 and vic.victim.rules() == [odd]
+    assert vic.run()[0] == 0 and subprocess.run(late).returncode == 0

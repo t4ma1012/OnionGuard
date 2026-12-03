@@ -13,6 +13,8 @@ Code mới đã được Claude chép sẵn vào `/opt/soar/app`, `~/soar-deploy
    - Vì sao: xem trước sẽ đổi gì; không đổi gì cả.
 2. `sudo bash ~/soar-deploy/new/scripts/user_run_vm5.sh`
    - Vì sao: áp chủ/quyền `soar:soar`, cài unit mới, bật cùng máy, khởi động lại, tự kiểm tra (phải ra `KẾT QUẢ: đạt`).
+     Mục 10 hỏi Gemini và Telegram xem có nhận khóa không; dòng `CHƯA xác minh được khóa` nghĩa là mạng hoặc máy chủ
+     bận, chạy lại sau.
 3. Nhắn Claude: `đã chạy user_run_vm5` và dán dòng `KẾT QUẢ`.
    - Vì sao: Claude kiểm tra log và audit trước khi bạn tấn công thử.
 
@@ -55,6 +57,7 @@ Thay `<user-VIC>` bằng tên đăng nhập của bạn trên VIC.
 ## D. Gỡ (khi cần)
 
 1. Trên VIC: `sudo bash ~/soar-vic/user_run_vic.sh --uninstall`
-   - Vì sao: thu hồi key trước, gỡ rule `SOAR-*`, sudoers, wrapper, tài khoản.
+   - Vì sao: thu hồi key trước, gỡ rule `SOAR-*`, sudoers, wrapper, tài khoản. Chỉ đụng tài khoản do script tạo;
+     rule lạ mang nhãn SOAR thì script dừng và in ra để bạn xem.
 2. Trên VM5: `sudo systemctl disable --now soar-app`
    - Vì sao: dừng dịch vụ; dữ liệu và audit vẫn giữ.

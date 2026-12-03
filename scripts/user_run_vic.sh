@@ -15,6 +15,7 @@ WRAPPER=/usr/local/sbin/soar_contain.sh
 SUDOERS=/etc/sudoers.d/soar-exec
 EXEC_USER=soar-exec
 EXEC_HOME=/home/soar-exec
+LOCKDIR=/run/soar_contain       # trùng với wrapper
 MARKER=/etc/soar-exec.installed # uid của user do CHÍNH script này tạo: chỉ đụng/xóa đúng user đó
 IPTABLES=/usr/sbin/iptables
 SYSTEMD_RUN=/usr/bin/systemd-run
@@ -88,6 +89,10 @@ if [[ "$uninstall" == 1 ]]; then
   fi
   rm -f "$EXEC_HOME/.ssh/authorized_keys"
   ok "đã thu hồi public key"
+  # dưới đúng khóa của wrapper: chờ lệnh add đang chạy xong và cấm add mới, rồi mới liệt kê lại
+  (umask 077; mkdir -p "$LOCKDIR" && flock -w 60 "$LOCKDIR/lock" touch "$LOCKDIR/no-add") \
+    || stop_here "không lấy được khóa của wrapper, chưa gỡ gì thêm"
+  rules=$(soar_rules) || stop_here "không liệt kê được iptables"
   tag_re='SOAR-(ACT-[0-9]{8}-[0-9a-f]{8})'
   src_re=' -s (10\.10\.10\.[0-9]{1,3})(/32)?( |$)'
   while read -r line; do
@@ -109,7 +114,7 @@ if [[ "$uninstall" == 1 ]]; then
   rm -f "$SUDOERS" "$WRAPPER"
   ok "đã xóa sudoers và wrapper"
   if has_user; then userdel "$EXEC_USER" || stop_here "userdel $EXEC_USER thất bại (còn phiên đang mở?)"; fi
-  rm -rf "$EXEC_HOME"
+  rm -rf "$EXEC_HOME" "/var/mail/$EXEC_USER"
   rm -f "$MARKER"
   ok "không còn user $EXEC_USER và $EXEC_HOME"
   echo
@@ -188,19 +193,19 @@ sed "s/^LAB_IFACE=\"CHANGE_ME\"/LAB_IFACE=\"$iface\"/" "$SOURCE" >"$work/wrapper
 grep -q "^LAB_IFACE=\"$iface\"" "$work/wrapper" || stop_here "không điền được LAB_IFACE vào wrapper"
 bash -n "$work/wrapper" || stop_here "wrapper lỗi cú pháp"
 install -o root -g root -m 755 "$work/wrapper" "$WRAPPER"
+rm -f "$LOCKDIR/no-add" # còn lại từ một lần gỡ dở
 ok "root:root 755, LAB_IFACE=$iface"
 
 step "5. Sudoers: chỉ đúng wrapper"
+rm -f "$EXEC_HOME/.ssh/authorized_keys" # cài lại: key chỉ được cấp lại ở mục 6, sau khi quyền sudo kiểm đạt
 echo "$EXEC_USER ALL=(root) NOPASSWD: $WRAPPER" >"$work/sudoers"
 visudo -cf "$work/sudoers" >/dev/null || stop_here "sudoers sai cú pháp, không cài"
 install -o root -g root -m 440 "$work/sudoers" "$SUDOERS"
 allowed=$(sudo -l -U "$EXEC_USER") || stop_here "không xem được quyền sudo của $EXEC_USER"
 sed 's/^/         /' <<<"$allowed"
 granted=$(awk 'on && NF { sub(/^[ \t]+/, ""); print } /may run the following commands/ { on = 1 }' <<<"$allowed")
-if [[ "$granted" != "(root) NOPASSWD: $WRAPPER" ]]; then
-  rm -f "$EXEC_HOME/.ssh/authorized_keys"
-  stop_here "quyền sudo hiệu lực của $EXEC_USER không chỉ là wrapper (xem /etc/sudoers*); chưa cấp key"
-fi
+[[ "$granted" == "(root) NOPASSWD: $WRAPPER" ]] \
+  || stop_here "quyền sudo hiệu lực của $EXEC_USER không chỉ là wrapper (xem /etc/sudoers*); chưa cấp key"
 ok "quyền sudo duy nhất là wrapper"
 
 step "6. Public key của VM5, bị khóa"
