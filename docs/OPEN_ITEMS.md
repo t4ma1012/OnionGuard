@@ -35,4 +35,5 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | Giới hạn: hai script chạy bằng root nằm trong home user thường; ai sửa được thư mục đó thì sửa được thứ root chạy | `~/soar-deploy/new`, `~/soar-vic` | xem lại file trước khi `sudo bash`; không cho người khác ghi | Chấp nhận |
 | `user_run_vic.sh`: đăng nhập SSH thật từ VM5 qua `from=`/`command=`, `sudo -l` thật, `userdel` với home thuộc root | `scripts/user_run_vic.sh` | `CHECKLIST_CUOI.md` phần C | Chưa xác minh |
 | Nút ↩️ Gỡ chặn trên Telegram thật | `soar/telegram` | chạy lại `user_run_vm5.sh`, tạo action mới, duyệt rồi bấm nút | Chưa thử |
-| Triage tuần tự: nhiều alert cùng nguồn làm chậm hàng đợi khi LLM chậm | `soar/app.py` | CAU_HOI 32 | Quan sát trên lab thật 2026-12-03 |
+| Gộp cảnh báo (D36), nghỉ khi 503 (D37) trên tấn công thật | `soar/integration/service.py`, `soar/ai/llm/openai_compat.py` | chạy lại `user_run_vm5.sh`, rồi `CHECKLIST_CUOI.md` phần B | Chưa thử |
+| `gemini-3.5-flash-lite` mới đo bằng cảnh báo giả (9/10) | `config/settings.yaml` | đếm `triage_ok`/`triage_fallback` sau lần tấn công thật tới | Chưa xác minh với bằng chứng thật |

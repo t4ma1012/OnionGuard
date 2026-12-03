@@ -1,6 +1,40 @@
 # Chạy thật trên VM5 — 2026-12-03
 
-## Đợt 5 (22:28–22:50 giờ VN): chạy đầu-cuối DRY-RUN với tấn công thật — mới nhất
+## Đợt 6 (22:55–23:15 giờ VN): đổi model, gộp cảnh báo, nghỉ khi quá tải — mới nhất
+
+Bạn trả lời câu 31, 32. Claude chỉ dùng `sudo -u soar` trên VM5; không SSH máy khác, không bật `SOAR_EXECUTOR_LIVE`.
+
+### Đo `gemini-3.5-flash-lite` (10 lần `smoke_live --llm` trên VM5, **cảnh báo giả**, không phải log thật)
+
+| Lần | Xong lúc (UTC) | Kết quả | Chờ model (gồm thử lại) | Có 503 |
+|---|---|---|---|---|
+| 1 | 15:58:02 | đạt | 18,1 s | |
+| 2 | 15:58:11 | đạt | 3,1 s | |
+| 3 | 15:58:33 | đạt | 15,5 s | có |
+| 4 | 15:58:45 | đạt | 5,7 s | có |
+| 5 | 15:58:56 | đạt | 4,5 s | |
+| 6 | 15:59:34 | đạt | 31,6 s | có |
+| 7 | 15:59:47 | đạt | 6,2 s | có |
+| 8 | 16:00:38 | **lỗi** | cả lệnh 45 s | có |
+| 9 | 16:00:57 | đạt | 12,5 s | |
+| 10 | 16:01:19 | đạt | 15,9 s | |
+
+9/10 đạt, 5/10 lần gặp 503. Tỷ lệ lỗi 10% (dưới ngưỡng 50%) nên không thử `gemini-3.5-flash`, không có bảng so sánh.
+Không so trực tiếp được với 1/8 của `gemini-3.1-flash-lite` ở đợt 5: khác giờ và khác kích thước bằng chứng.
+
+### Thay đổi (commit `8895a86`)
+
+| Việc | Kết quả | Đã thử ở đâu |
+|---|---|---|
+| Gộp cảnh báo lặp (D36): 8 alert cùng rule/cặp IP/cổng → 1 bundle, AI gọi 1 lần, tin ghi `🔁 8 cảnh báo giống nhau đã gộp` | đạt | test (cả luồng `soar.app` trên log giả dạng lab); **chưa thử với tấn công thật** |
+| Nghỉ 45 s sau khi 503/quá hạn (D37) | đạt | test với máy chủ giả; **chưa gặp trên lab thật** |
+| `python -m soar.watch_approval` (D38) | đạt | test qua workflow thật; chạy trên audit + DB thật của VM5: in đúng dòng nhắc cho yêu cầu cũ (`--after-seq 0`), im lặng khi không có yêu cầu mới |
+| Test | 456 đạt trên Python 3.10.12 (VM5) và 3.10.22 (WSL); ruff, mypy --strict sạch (WSL) | |
+
+**Chưa có hiệu lực trên dịch vụ:** tiến trình đang chạy khởi động lúc 15:52:33 UTC với `gemini-3.1-flash-lite` và code
+trước đợt này. Cần chạy lại `user_run_vm5.sh`. Không có review của model khác cho commit này và cho nút Gỡ chặn.
+
+## Đợt 5 (22:28–22:50 giờ VN): chạy đầu-cuối DRY-RUN với tấn công thật
 
 Bạn chạy `user_run_vm5.sh` (đạt) và cho phép Claude SSH đúng `lab-kali` để chạy `curl` thử FTP rồi `hydra` trong
 `CHECKLIST_CUOI.md`, đích duy nhất `10.10.10.20:21`. Trên VM5 Claude chỉ đọc. Không rule nào được áp.
@@ -18,7 +52,7 @@ Bạn chạy `user_run_vm5.sh` (đạt) và cho phép Claude SSH đúng `lab-kal
 | Duyệt | bạn bấm Phân tích AI 15:39:33, Bằng chứng 15:39:45, Duyệt 15:39:53; `policy_allowed` | đạt |
 | Dry-run | `dry_run would_block=10.10.10.10`, action `active` đến 16:09:53, `[DRY-RUN, không có rule nào được áp]` | đạt |
 | Dịch vụ | `active`, `NRestarts=0`, chuỗi audit hợp lệ | đạt |
-| Tự hết hạn lúc 16:09:53 | chưa tới giờ khi viết báo cáo | **chưa kiểm** |
+| Tự hết hạn | `action_rolled_back` 16:09:54 (1 giây sau hạn), `dry-run: nothing to remove` (kiểm ở đợt 6) | đạt (dry-run) |
 
 Lỗi của Claude trong đợt này: lệnh theo dõi tìm sai tên sự kiện audit nên không gửi được dòng nhắc "đã tới lúc bạn
 bấm nút Duyệt"; bạn tự thấy tin và bấm.
