@@ -80,11 +80,15 @@ class SocBot:
 
     async def handle_callback(self, update: CallbackUpdate) -> CallbackResult:
         r = self.callbacks.handle(update)
+        analyst = self.callbacks.analysts.get(update.from_id)
+        if analyst is None:  # audited by the service; strangers never get a reply
+            return r
         if not r.accepted:
             reply = render.text(r.code, self.lang)
             if r.state is not None:
                 reply = f"{reply} (state={r.state.value})"
-            await self.client.send_message(update.chat_id, reply)
+            # Always the analyst's registered private chat, never wherever the press came from.
+            await self.client.send_message(analyst.chat_id, reply)
             if r.code == "expired" and r.action_id:
                 await self.progress(r.action_id, f"⌛ {reply}")
             return r
@@ -95,7 +99,7 @@ class SocBot:
         elif r.op == "reject":
             await self.progress(r.action_id, f"⛔ {render.text('rejected', self.lang)} ({update.from_id})")
         else:
-            await self.client.send_message(update.chat_id, self._view(r.action_id, str(r.op)))
+            await self.client.send_message(analyst.chat_id, self._view(r.action_id, str(r.op)))
         return r
 
     def _view(self, action_id: str, op: str) -> str:

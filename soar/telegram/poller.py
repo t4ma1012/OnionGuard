@@ -1,0 +1,64 @@
+"""Long-polling loop body: only button presses by configured analysts reach the nine callback checks.
+
+The offset is stored AFTER an update is handled, so a crash redelivers it; the one-time tokens make
+the second delivery harmless.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from soar.common.audit import AuditLog
+from soar.telegram.api import TelegramError
+from soar.telegram.bot import SocBot
+from soar.telegram.bot_api import BotApiClient
+from soar.telegram.callbacks import CallbackUpdate
+
+_SCHEMA = "CREATE TABLE IF NOT EXISTS tg_offset (id INTEGER PRIMARY KEY CHECK (id = 1), next INTEGER NOT NULL)"
+
+
+def _int(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+class UpdatePoller:
+    def __init__(self, api: BotApiClient, bot: SocBot, audit: AuditLog) -> None:
+        self.api, self.bot, self.audit = api, bot, audit
+        self.conn = bot.store.conn
+        self.conn.execute(_SCHEMA)
+
+    def offset(self) -> int:
+        row = self.conn.execute("SELECT next FROM tg_offset WHERE id = 1").fetchone()
+        return 0 if row is None else int(row[0])
+
+    async def run_once(self, timeout: int = 25) -> int:
+        updates = await self.api.get_updates(self.offset(), timeout)
+        for update in updates:
+            update_id = update.get("update_id")
+            if not isinstance(update_id, int) or update_id < self.offset():
+                continue
+            try:
+                await self._handle(update)
+            except Exception as exc:  # one broken update must not block every later one
+                self.audit.append("telegram_update_error", {"update_id": update_id, "error": type(exc).__name__})
+            self.conn.execute("INSERT OR REPLACE INTO tg_offset VALUES (1, ?)", (update_id + 1,))
+        return len(updates)
+
+    async def _handle(self, update: dict[str, Any]) -> None:
+        query = update.get("callback_query")
+        if not isinstance(query, dict):
+            return
+        sender, message = query.get("from"), query.get("message")
+        from_id = _int(sender.get("id")) if isinstance(sender, dict) else 0
+        if from_id not in self.bot.callbacks.analysts:  # strangers get no answer at all
+            self.audit.append("telegram_ignored", {"from_id": from_id})
+            return
+        chat = message.get("chat") if isinstance(message, dict) else None
+        chat = chat if isinstance(chat, dict) else {}
+        try:
+            await self.api.answer_callback(str(query.get("id", "")))  # stops the button spinner
+        except TelegramError:
+            pass  # cosmetic only
+        await self.bot.handle_callback(
+            CallbackUpdate(str(query.get("data", ""))[:64], from_id, _int(chat.get("id")), str(chat.get("type", "")))
+        )

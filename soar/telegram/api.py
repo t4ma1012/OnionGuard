@@ -1,7 +1,7 @@
 """Minimal Telegram client contract and the in-memory fake used by tests and demos.
 
 Messages are plain text (no parse_mode): alert content is attacker-influenced and must not be markup.
-A real Bot API client is intentionally not part of this repository yet (docs/CHECKLIST_SANG_MAI.md).
+The real Bot API client is ``soar.telegram.bot_api``.
 """
 
 from __future__ import annotations
@@ -11,6 +11,10 @@ from dataclasses import dataclass
 from typing import Protocol
 
 CALLBACK_DATA_MAX_BYTES = 64
+
+
+class TelegramError(Exception):
+    """A message could not be delivered or updates could not be read. Never carries the URL or token."""
 
 
 @dataclass(frozen=True)
