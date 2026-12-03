@@ -33,3 +33,4 @@
 31. ~~Đổi model Gemini?~~ Đã trả lời: đổi sang `gemini-3.5-flash-lite` (D35). Đo 10 lần trên VM5 (cảnh báo giả): 9/10 đạt, dưới ngưỡng lỗi 50% bạn đặt nên không thử `gemini-3.5-flash`.
 32. ~~Gộp cảnh báo trùng?~~ Đã trả lời: gộp (D36).
 33. **Sửa `vm5-egress.sh`?** Mỗi 10 phút script thay cả danh sách IP được ra Internet bằng kết quả phân giải tên lúc đó; một lần phân giải lỗi là Telegram (hay Groq) bị chặn tới lần sau (xảy ra 2026-12-04 02:19–02:28). Đã viết `scripts/user_fix_egress.sh` (giữ IP lần trước khi phân giải lỗi, có sao lưu), đề xuất chạy: `sudo bash ~/soar-deploy/new/scripts/user_fix_egress.sh --dry-run` rồi bỏ `--dry-run` (nhớ chụp snapshot VM5). Mặc định: chưa sửa.
+34. **Codex bị đăng xuất** (`token_revoked`, 2026-12-04 02:50) nên đợt này chưa được Codex review. Đề xuất: bạn gõ `! codex login` rồi bảo Claude chạy lại review. Mặc định: tạm chỉ có Gemini review.

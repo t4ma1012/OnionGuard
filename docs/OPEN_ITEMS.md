@@ -7,7 +7,7 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | Tên interface lab của VIC (`ens34`?) | `scripts/soar_contain.sh` (`LAB_IFACE="CHANGE_ME"`, script từ chối chạy khi chưa sửa) | `ip a` trên VIC, theo `scripts/setup_vic_soar_exec.md` | Chưa xác minh |
 | `community_id` có bật trong Suricata/Zeek của SO không | `soar/integration` | xem 1 bản ghi eve/conn.log có trường `community_id` | **ĐÃ XÁC MINH** (có sẵn dạng `1:<base64>`, không tự tính lại) |
 | Cách lấy PCAP programmatic trên bản SO free | `soar/integration/pcap.py` | thử `/nsm/suripcap/` hoặc SOC PCAP UI | Chưa xác minh |
-| Nhà cung cấp/model LLM | `soar/ai/llm` | chọn theo mục 12 spec | Chưa xác minh |
+| Nhà cung cấp/model LLM | `config/settings.yaml` | chọn theo mục 12 spec | Groq `openai/gpt-oss-20b` (D39) |
 | Model embedding | `soar/rag/store.py` | Phase 4 dùng TF-IDF (D13); chỉ cần model nếu muốn embedding thật | Chưa dùng |
 | Định dạng Zeek trên SO (JSON với `ts` hay TSV) | `soar/integration/normalize.py` | Xem trực tiếp 1 dòng `/nsm/zeek/logs/current/conn.log` trên SO | **ĐÃ XÁC MINH** (JSON từng dòng, `ts` epoch float, có field mở rộng như `ja4`/`orig_mac_oui`, bỏ TODO) |
 | Đường dẫn và cấu trúc xoay file Zeek trong thư mục ngày | `soar/integration/adapter_a_file.py` | Kiểm tra `/nsm/zeek/logs/current` và `/nsm/zeek/logs/YYYY-MM-DD/` trên SO | **ĐÃ XÁC MINH** (`current` là symlink tới `/nsm/zeek/spool/logger`; xoay mỗi giờ sang `<YYYY-MM-DD>/<type>.<HH:MM:SS>-<HH:MM:SS>.log.gz`; không giả định có `ftp.log`/`http.log`, bỏ TODO) |
@@ -36,4 +36,6 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | Nút ↩️ Gỡ chặn trên Telegram thật | `soar/telegram` | chạy lại `user_run_vm5.sh`, tạo action mới, duyệt rồi bấm nút | Chưa thử |
 | `vm5-egress.sh` chặn Telegram/Groq tới 10 phút khi một lần phân giải tên lỗi (suy ra từ script + giờ khôi phục; chưa xem bộ nftables lúc lỗi) | `/usr/local/sbin/vm5-egress.sh` | lúc lỗi: `sudo nft list set inet vm5 allow4` rồi so với `dig +short api.telegram.org` | CAU_HOI 33 |
 | Nghỉ khi quá tải (D37) trên lab thật | `soar/ai/llm/openai_compat.py` | cần một đợt LLM trả 503/quá hạn khi có tấn công | Chưa gặp |
-| Groq `openai/gpt-oss-20b`: hạn mức gói free, JSON qua validator với bằng chứng thật | `config/settings.yaml` | đếm `triage_ok`/`triage_fallback` sau lần tấn công tới | Chưa xác minh với bằng chứng thật |
+| Groq gói free: 8000 token/phút (header đo 2026-12-04), bundle thật khoảng 6000 token | `config/settings.yaml` | đếm `triage_ok`/`triage_fallback` sau lần tấn công tới | Đạt với bằng chứng giả cỡ thật; chưa xác minh với cảnh báo thật |
+| Groq trả HTTP 400 `json_validate_failed` thì không có lượt sửa, dùng luôn luật dự phòng (1/7 lần đo) | `soar/ai/llm/openai_compat.py` | đếm trong audit; nhiều thì đưa `failed_generation` vào lượt sửa của validator | Chưa làm |
+| Nhiều dòng "cùng nguồn" nối vào một tin duyệt: `progress()` giữ phần cuối nên có thể cắt mất đầu tin (tên rule, IP) | `soar/telegram/bot.py` | tấn công kéo dài, xem tin trên Telegram | Chưa làm |

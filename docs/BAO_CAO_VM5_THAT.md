@@ -229,3 +229,47 @@ Chạy khối lệnh root trong `docs/CHECKLIST_SANG_MAI.md` mục "1–4", rồ
 ### Chưa kiểm
 Unit chạy thật; luồng log SO thật → Gemini → Telegram; chặn thật trên VIC; các bản sửa sau review chưa được review lại;
 không có review Gemini.
+
+## Đợt 7 — 2026-12-04 (nút bấm không phản hồi, chuyển sang Groq)
+
+Giờ dưới đây là UTC (giờ VN = UTC+7). Nguồn: `/var/log/soar/audit.jsonl` và `actions.db` trên VM5.
+
+### Đợt tấn công thử lúc 19:09 (còn chạy Gemini)
+| Giờ | Việc |
+|---|---|
+| 19:09:37 → 19:10:04 | 8 cảnh báo FTP brute force |
+| 19:15:11 | gộp thành 1 bundle (`merged_alerts=8`) |
+| 19:15:19 | `triage_ok` ngay lần gọi đầu (in 5698 token); tạo `ACT-20261203-3071ce82` |
+| 19:17:54 | "Phân tích AI": xử lý được |
+| 19:18:45, 19:19:31 | "Bằng chứng", "Thêm ngữ cảnh": nhận nút nhưng gửi trả lời lỗi (`telegram_update_error`), câu trả lời bị mất |
+| 19:29:08 | "Duyệt" (bấm trước đó, nằm chờ) được xử lý: policy cho phép, DRY-RUN, `active` |
+
+### Vì sao nút không phản hồi
+- 19:27–19:28 VM5 không nối được `api.telegram.org` (hơn 11 lần thử), cùng lúc WSL/Windows nối được 6/6 và VM5 vẫn gọi được Gemini.
+- Lần chạy `vm5-egress.sh` lúc 02:18:52 (giờ VN) mất 22 s thay vì khoảng 1 s; ngay sau lần chạy 02:28:53 Telegram lại thông.
+- **Suy ra** (chưa xem được bộ nftables lúc lỗi, cần root): `dig` lỗi cho Telegram ở lần làm mới đó nên IP bị bỏ khỏi danh sách cho phép tới lần sau.
+
+### Đã sửa
+- Câu trả lời cho nút bấm đi qua outbox, gửi lại tới khi được (`73f8939`, D40). **Chưa thử trên Telegram thật** (dịch vụ chưa khởi động lại).
+- `smoke_live` chỉ gửi đúng khóa mà `llm_api_key_env` nêu tên (D41).
+- `scripts/user_fix_egress.sh` (bạn chạy bằng `sudo`): `dig` lỗi thì dùng IP lần trước. Mới thử với `dig`/`nft`/`systemctl` giả.
+
+### Groq
+- Cấu hình sửa tay trên VM5 có dấu `` ` `` thừa trước `https` (dịch vụ sẽ âm thầm dùng FakeLLM) và dùng `llama-3.1-8b-instant`, model [Groq đã ngừng 16/08/2026](https://console.groq.com/docs/deprecations) cho tài khoản free/developer. Đổi sang `openai/gpt-oss-20b` (người dùng chọn, `1ceea99`, D39).
+- Đo trên VM5 bằng bằng chứng **giả**, tổng 8 lần gọi:
+
+| Bằng chứng | Kết quả |
+|---|---|
+| nhỏ (`smoke_live`, 3 lần đăng nhập sai), 5 lần | 4 đạt; 1 lỗi HTTP 400 `json_validate_failed` (model viết JSON hỏng) → dùng luật dự phòng. 3/4 lần đạt đề xuất `none` (luật cũng ra `none` với bằng chứng này) |
+| fixtures UC02, 1 lần (in 4404 token) | đạt, `brute-force-ftp`, đề xuất chặn IP |
+| UC02 độn tới cỡ đợt tấn công thật, 1 lần (in 5885 token) | đạt, `brute-force-ftp`, đề xuất chặn IP |
+
+- Header trả về: 8000 token/phút, 1000 request/ngày. Một bundle cỡ thật chiếm phần lớn hạn mức một phút, nên hai đợt tấn công khác nhau trong cùng phút có thể có đợt phải dùng luật dự phòng. [Bảng hạn mức](https://console.groq.com/docs/rate-limits) ghi thêm 200K token/ngày cho model này (chưa kiểm chứng bằng header).
+
+### Review chéo và bản cuối
+- Gemini `gemini-4-hydrogen-high` review diff `7de9061..b6db636` (`docs/critiques/review-cuoi-gemini-2026-12-04.md`). Codex không chạy được (`token_revoked`, CAU_HOI 34).
+- Sửa ở `7904ac9`: lượt sửa gặp 429/503 làm cảnh báo bị bỏ im lặng (nay dùng phân tích theo luật, D42); `smoke_live` nhận nhầm token Telegram làm khóa LLM; script firewall báo "đã sửa" dù chưa lưu được IP.
+- Bản `7904ac9` đã chép vào `/opt/soar/app` và `~/soar-deploy/new`; test **467 đạt** trên WSL và VM5; ruff, mypy sạch. Dịch vụ **chưa khởi động lại**.
+
+### Chưa kiểm
+- Groq với cảnh báo thật; nút bấm mới và script sửa firewall trên máy thật; nút "Gỡ chặn".
