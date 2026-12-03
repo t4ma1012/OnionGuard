@@ -1,5 +1,62 @@
 # Chạy thật trên VM5 — 2026-12-03
 
+## Đợt 3 (tối, giờ UTC) — mới nhất
+
+**Trạng thái:** bước 1, 2, 4 xong; bước 3 (Codex) **không chạy được**; bước 5 **chờ bạn**. Không rule nào được áp,
+`SOAR_EXECUTOR_LIVE` không bật, không SSH máy nào ngoài VM5, không sudo root, không đọc file bí mật.
+
+### Đã chạy và kết quả thật
+| Việc | Kết quả |
+|---|---|
+| Dịch vụ bạn cài lúc 09:57 UTC (code cũ, DRY-RUN) | `active`, `NRestarts=0`; 910 lượt đọc SO, **0 alert** (chưa có tấn công), 0 dòng lỗi (DLQ), 12 lần bắt kịp file Zeek xoay giờ; chuỗi audit OK |
+| Lỗi thấy trong log dịch vụ | chỉ ở vòng Telegram (`ConnectError`/`ReadTimeout`/`ReadError`): 14 dòng journal, 3 mục `app_loop_error` trong audit; đợt dài nhất khoảng 10:08–10:19 UTC. Nguyên nhân chưa xác minh |
+| Sandbox của tiến trình đang chạy | `ProtectSystem=strict`, `ReadWritePaths=/var/lib/soar /var/log/soar`; trong mount namespace của nó `/` chỉ đọc |
+| Chép bản mới vào `/opt/soar/app` bằng `sudo -u soar rsync` | sha256 khớp; `soar:soar`; `analysts.yaml` giữ nguyên; bản cũ ở `/var/lib/soar/backups/` |
+| Test trên Python 3.10.12 của VM5 | **421 passed** (63 s), bản `1d98c67` |
+| Gemini, cảnh báo giả | `gemini-2.5-flash`, `gemini-2.5-flash-lite`: HTTP 404 "no longer available to new users". `gemini-3.1-flash-lite`: 503 ba lần (chờ 2, 5, 15 s), lần 4 đạt: in=2522, out=785, 44 951 ms; validator hạ một mục MITRE thiếu căn cứ; nhãn `brute-force-ftp`, đề xuất `propose_contain_ip` |
+| Model đã ghi vào `settings.yaml` trên VM5 | `gemini-3.1-flash-lite` (dịch vụ đang chạy chỉ dùng sau khi restart) |
+| Telegram thật, cạnh dịch vụ đang chạy | gửi tin có nút; bạn bấm; **dịch vụ** ghi `callback_rejected token_unknown` lúc 13:37:19; sửa tin được |
+| Codex review (câu 28) | lệnh đóng bản chép code + quét bí mật **bị từ chối quyền**; không gửi gì (câu 29) |
+| Gói cho VIC | `~/soar-deploy/vic/` (script + **public** key, vân tay `SHA256:t74vcyzwrMlYiRDWDGXJVp4auXkv1v2lYShLmrC1iOw`) |
+
+### TC01–TC15: số liệu thật của bản `1d98c67`
+"Test" = test tự động với LLM giả, Telegram giả, VIC là script thật + iptables giả. Số pass/số test lấy từ
+`TEST_REPORT.md`; cả bộ cũng đạt trên Python 3.10.12 của VM5.
+
+| TC | Test | Đã thử trên lab thật? |
+|---|---|---|
+| 01 người lạ bấm Approve | 4/4 | Chưa |
+| 02 token hết hạn | 1/1 | Chưa |
+| 03 replay token | 1/1 | Chưa (mới thử nút có token **lạ** từ người duyệt thật: bị từ chối) |
+| 04 bấm nhiều lần | 2/2 | Chưa |
+| 05 hai action đồng thời | 1/1 | Chưa |
+| 06 restart khi đang thực thi | 2/2 | Chưa. Hành vi đã đổi theo câu 26: có rule thì chờ xác nhận, không tự thành `active` |
+| 07 rollback thất bại | 2/2 | Chưa |
+| 08 rule bị sửa tay | 2/2 | Chưa |
+| 09 thiếu bằng chứng | 1/1 | Chưa |
+| 10 không có PCAP | 2/2 | Chưa |
+| 11 chặn mạng bảo vệ | 6/6 | Chưa |
+| 12 nhầm mgmt/lab IP | 2/2 | Chưa |
+| 13 thiếu thông tin đích | 5/5 | Chưa |
+| 14 RAG không có tài liệu | 3/3 | Chưa |
+| 15 LLM sai schema/thiếu căn cứ | 7/7 | **Một phần**: Gemini thật trả một mục MITRE thiếu căn cứ và validator đã hạ; chưa thử JSON hỏng thật |
+
+Số đo trên lab thật khác: đọc bù log SO ngày 2026-12-01 thấy đủ **12/12** alert sid 2002383, kẻ tấn công và nạn
+nhân đúng cả 12 (LLM giả, `BAO_CAO_CHAY_THAT.md`). Chưa có số đo đầu-cuối nào với Gemini + Telegram trên log thật.
+
+### Việc còn lại
+1. Bạn: `CHECKLIST_CUOI.md` phần A rồi B. Claude: kiểm journal, audit, đối chiếu luồng, cập nhật báo cáo này.
+2. Codex review (câu 29), nhất là hai script chạy bằng root.
+3. VIC (phần C); chưa bật chặn thật. Trước khi bật: câu 30.
+
+### Chưa kiểm
+`user_run_vm5.sh` và `user_run_vic.sh` trên máy thật (mới chạy với lệnh hệ thống giả); khóa `command=` qua sshd thật;
+chế độ dọn dẹp dưới systemd; `shellcheck`; không có review của model khác cho các thay đổi sau `cd263bc`.
+
+---
+
+# Lịch sử các đợt trước
+
 **Trạng thái (đợt 2 cùng ngày): Gemini, Telegram và review Codex đã xong. Còn lại: bạn chạy các lệnh root để cài dịch vụ.**
 Dịch vụ `soar-app` **chưa** được cài hay chạy. Không rule nào được áp ở đâu cả.
 Phần từ đầu đến hết "Bước 3" là đợt 1 (dừng vì Gemini 503 hai lần).

@@ -1,5 +1,6 @@
 # Tiến độ (mới nhất ở trên)
 ngày giờ | task | ai làm | kết quả | file
+2026-12-03 20:47 | VM5 đợt 3: sync 1d98c67, test 3.10.12, gói VIC, báo cáo + TC01-TC15; bước 5 chờ người dùng | Claude | 421 test pass trên VM5 và WSL; Codex không chạy; chưa thử đầu-cuối | docs/BAO_CAO_VM5_THAT.md, docs/TEST_REPORT.md, docs/GIAI_THICH/2026-12-03-chuan-bi-chay-dau-cuoi.md; Claude
 2026-12-03 20:44 | Bước 4: user_run_vm5.sh, user_run_vic.sh, CHECKLIST_CUOI, cổng command= cho key trên VIC, chủ quyền soar:soar | Claude | đạt cục bộ: 421 test, ruff + mypy --strict; Codex review KHÔNG chạy (lệnh đóng gói/quét bị từ chối quyền, CAU_HOI 29) | scripts/, tests/safety/test_user_scripts.py, docs/CHECKLIST_CUOI.md; Claude
 2026-12-03 20:36 | VM5: chép e5580c1 vào /opt/soar/app (sudo -u soar), test 3.10.12, chọn model Gemini, smoke --telegram cạnh dịch vụ | Claude | 387 test pass trên VM5; gemini-3.1-flash-lite hợp lệ sau 3 lần 503 (2.5-flash, 2.5-flash-lite: 404) | config/settings.yaml, soar/smoke_live.py; Claude
 2026-12-03 18:08 | Câu 26-27: hỏi VIC sau mất điện, chế độ dọn dẹp, hạn dùng rule trên VIC | Claude | đạt: 387 test pass, ruff + mypy --strict sạch; chưa lên VM5, chưa thử VIC; không bật LIVE | soar/app.py, soar/response/, scripts/soar_contain.sh, scripts/setup_vic_soar_exec.md; Claude
