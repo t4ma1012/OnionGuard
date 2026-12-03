@@ -215,6 +215,8 @@ class Triage(StrictModel):
     summary: str
     attack_hypothesis: AttackHypothesis
     evidence_refs: list[str] = Field(default_factory=list)
+    # doc_id of retrieved KB passages the text relies on; background only, never evidence.
+    kb_refs: list[str] = Field(default_factory=list)
     severity: Severity
     evidence: list[TriageEvidence] = Field(default_factory=list)
     related_network_context: str

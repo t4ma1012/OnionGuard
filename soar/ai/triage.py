@@ -18,6 +18,7 @@ from soar.common.config import Settings
 from soar.common.crypto import sha256_hex
 from soar.common.models import EvidenceBundle, Triage
 from soar.integration.evidence import verify_bundle
+from soar.rag.store import KnowledgeBase
 
 NO_KB_CONTEXT = "Không có ngữ cảnh KB: RAG không trả về tài liệu phù hợp"
 
@@ -30,20 +31,31 @@ class TriageOutcome:
     warnings: list[str] = field(default_factory=list)
     attempts: int = 0
     usage: list[dict[str, Any]] = field(default_factory=list)
+    # Filled by code from the retrieved passages (not by the LLM): the KB context given for this answer.
+    citations: list[dict[str, str]] = field(default_factory=list)
 
 
 class TriageService:
     def __init__(
-        self, llm: LLMClient, settings: Settings, audit: AuditLog, hmac_key: bytes, max_tokens: int = 2000
+        self,
+        llm: LLMClient,
+        settings: Settings,
+        audit: AuditLog,
+        hmac_key: bytes,
+        max_tokens: int = 2000,
+        kb: KnowledgeBase | None = None,
     ) -> None:
-        self.llm, self.settings, self.audit = llm, settings, audit
+        self.llm, self.settings, self.audit, self.kb = llm, settings, audit, kb
         self.hmac_key, self.max_tokens = hmac_key, max_tokens
 
     async def triage(self, bundle: EvidenceBundle, rag_chunks: list[dict[str, Any]] | None = None) -> TriageOutcome:
         if bundle.integrity is None or not verify_bundle(bundle, self.hmac_key):
             return self._finish(bundle, TriageOutcome("triage_failed", None, ["bundle integrity/HMAC check failed"]))
 
+        if rag_chunks is None and self.kb is not None:
+            rag_chunks = self._retrieve(bundle, self.kb)
         parts = build_prompt(bundle, rag_chunks, self.settings)
+        kb_ids = frozenset(str(c.get("doc_id")) for c in rag_chunks or [])
         out = TriageOutcome("triage_failed", None)
         user = parts.user
         for attempt in (1, 2):  # first try + exactly one repair
@@ -56,13 +68,19 @@ class TriageService:
                     return self._finish(bundle, out)
                 return self._finish(bundle, self._fallback(bundle, rag_chunks, str(e)))
             out.usage.append(_usage(resp))
-            res = validate_triage(resp.text, bundle, self.settings)
+            res = validate_triage(resp.text, bundle, self.settings, kb_ids)
             if res.ok:
                 return self._finish(bundle, self._ok("ok", res, rag_chunks, out))
             out.errors += [f"attempt {attempt}: {e}" for e in res.errors]
             out.usage[-1]["output_sha256"] = sha256_hex(resp.text)
             user = parts.user + "\n\n" + build_repair_prompt(resp.text, res.errors, parts.nonce)
         return self._finish(bundle, out)
+
+    def _retrieve(self, bundle: EvidenceBundle, kb: KnowledgeBase) -> list[dict[str, Any]]:
+        """Query from the deterministic rule-based reading of the bundle, never from LLM output."""
+        hint = rule_based_triage(bundle, self.settings).attack_hypothesis
+        query = f"{hint.mapped_usecase or ''} {hint.label} {bundle.alert.signature}"
+        return [dict(c) for c in kb.answer(query, hint.label)]
 
     def _fallback(self, bundle: EvidenceBundle, rag_chunks: list[dict[str, Any]] | None, why: str) -> TriageOutcome:
         t = rule_based_triage(bundle, self.settings)
@@ -84,6 +102,9 @@ class TriageService:
         if not rag_chunks and NO_KB_CONTEXT not in res.triage.missing_information:
             res.triage.missing_information.append(NO_KB_CONTEXT)
         out.status, out.triage, out.errors = status, res.triage, []
+        out.citations = [
+            {k: str(c[k]) for k in ("doc_id", "source_url", "heading", "sha256") if k in c} for c in rag_chunks or []
+        ]
         out.warnings = [*out.warnings, *res.warnings]
         return out
 
@@ -100,6 +121,7 @@ class TriageService:
                 "errors": out.errors,
                 "warnings": out.warnings,
                 "usage": out.usage,
+                "kb_citations": [c.get("doc_id") for c in out.citations],
             },
         )
         return out

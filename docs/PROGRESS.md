@@ -1,5 +1,6 @@
 # Tiến độ (mới nhất ở trên)
 ngày giờ | task | ai làm | kết quả | file
+2026-12-03 08:05 | Phase 4 RAG nội bộ + trích dẫn + test injection | Claude | đạt: 168 test pass (3.10.22), ruff + mypy --strict soar sạch; P@3 1.00, R@3 0.94, ngoài phạm vi rỗng 1/2 | soar/rag, config/rag_sources.yaml, docs/RAG_EVAL.md
 2026-12-03 02:15 | Chạy thật chỉ đọc trên VM5 với SO + đọc bù .gz + qua mốc xoay giờ | Claude | 12 alert sid 2002383 (mục tiêu ghi 3), attacker 10.10.10.10, mất/trùng 0, audit OK; heuristic UC02 không báo; chưa review khác hãng | docs/BAO_CAO_CHAY_THAT.md
 2026-12-03 | Chép + cài offline vào ~/soar-deploy trên VM5, smoke test log giả lập | Claude | đạt (SHA, pip check, CLI --local); chờ xác nhận sudo để đọc key soar_reader | scripts/so_survey.sh
 2026-12-03 | Sửa 23 lỗi mypy, make lint chạy cả soar/, CLI in sid/community_id/zeek_conns; thử vào VM5 | Claude | 149 test pass (3.10.12), mypy --strict soar sạch; CHƯA deploy: VM5 và SO đang tắt | soar/integration, soar/cli_readonly.py, Makefile

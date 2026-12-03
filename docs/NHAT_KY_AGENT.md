@@ -152,3 +152,12 @@
 | 12-03 08:03 | claude | tạo ../../../../../../home/t4ma/.claude/projects/-mnt-d-HK3-NT534-An-to-n-m-ng-m-y-t-nh-n-ng-cao-----n-LT/mem… |  |
 | 12-03 08:03 | claude | tạo ../../../../../../home/t4ma/.claude/projects/-mnt-d-HK3-NT534-An-to-n-m-ng-m-y-t-nh-n-ng-cao-----n-LT/mem… |  |
 | 12-03 08:03 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && git branch --show-current && ls /home/t4ma/.… |  |
+| 12-03 08:03 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' from pathlib import Path p… |  |
+| 12-03 08:03 | claude | tạo config/rag_sources.yaml |  |
+| 12-03 08:03 | claude | tạo soar/rag/store.py |  |
+| 12-03 08:03 | claude | tạo soar/rag/__init__.py |  |
+| 12-03 08:04 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' from pathlib import Path d… |  |
+| 12-03 08:04 | claude | tạo config/rag_eval_queries.yaml |  |
+| 12-03 08:04 | claude | tạo soar/rag/eval.py |  |
+| 12-03 08:04 | claude | tạo tests/safety/test_rag.py |  |
+| 12-03 08:05 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv310/bin/python -m pytest -q 2>&1 / tail… |  |

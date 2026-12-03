@@ -1,0 +1,14 @@
+# Truy vấn mẫu cho Precision@K / Recall@K. Nhãn "đoạn đúng" do người viết code gán theo tiêu đề mục,
+# CHƯA được analyst xác nhận. relevant: [] nghĩa là KB không có tài liệu, kết quả đúng là rỗng.
+queries:
+  - {query: "UC02 brute-force-ftp ET SCAN Potential FTP Brute-Force attempt response", label: brute-force-ftp, relevant: ["UC02 ", "Quyết định"]}
+  - {query: "brute-force FTP reply_code 530 propose_contain_ip VIC", label: brute-force-ftp, relevant: ["UC02 "]}
+  - {query: "UC05 dos flood conn.log S0 một nguồn không gọi DDoS", label: dos, relevant: ["UC05 "]}
+  - {query: "port scan recon T1046 một nguồn nhiều cổng", label: recon, relevant: ["UC01 "]}
+  - {query: "SQL injection http.log payload OWASP A03", label: sqli, relevant: ["UC04 "]}
+  - {query: "HTTP POST exfiltration T1048 giải mã PCAP", label: exfil, relevant: ["UC06 "]}
+  - {query: "C2 beacon files.log hash T1071", label: c2, relevant: ["UC07 "]}
+  - {query: "FTP truyền file RETR STOR files.log", label: ftp-abuse, relevant: ["UC03 "]}
+  - {query: "rollback restart reconciler rule SOAR needs_review", label: brute-force-ftp, relevant: ["10.3b. "]}
+  - {query: "kubernetes ransomware blockchain quantum", label: unknown, relevant: []}
+  - {query: "công thức nấu phở bò Nam Định", label: unknown, relevant: []}

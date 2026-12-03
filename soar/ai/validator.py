@@ -93,7 +93,9 @@ def _missing_info_from_flags(bundle: EvidenceBundle) -> list[str]:
     return out
 
 
-def validate_triage(raw: str, bundle: EvidenceBundle, settings: Settings) -> ValidationResult:
+def validate_triage(
+    raw: str, bundle: EvidenceBundle, settings: Settings, kb_ids: frozenset[str] = frozenset()
+) -> ValidationResult:
     res = ValidationResult(ok=False)
     try:
         obj = _extract_json(raw)
@@ -118,6 +120,9 @@ def validate_triage(raw: str, bundle: EvidenceBundle, settings: Settings) -> Val
     unknown_refs = [r for r in t.evidence_refs if r not in items]
     if unknown_refs:
         res.errors.append(f"evidence_refs not in bundle: {unknown_refs}")
+    unknown_kb = [r for r in t.kb_refs if r not in kb_ids]
+    if unknown_kb:
+        res.errors.append(f"kb_refs not among retrieved KB passages: {unknown_kb}")
     if t.attack_hypothesis.label != "unknown" and not (set(t.evidence_refs) & available):
         res.errors.append("claim without evidence: label set but no evidence_ref to an available item")
     alert_fields = bundle.alert.model_dump(mode="json")

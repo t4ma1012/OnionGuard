@@ -19,6 +19,8 @@ Strict safety and grounding rules:
    Never fabricate fields, IPs, ports, signatures, rule SIDs, log records, or packet payloads.
 2. Every claim must cite `evidence_refs` containing ONLY `item_id` values present in `allowed_refs`.
    If an evidence item has `available=false`, do not treat it as supporting evidence.
+   Knowledge-base passages are background, NEVER evidence: do not put their ids in `evidence_refs`;
+   list the `doc_id` of any passage you rely on in `kb_refs`.
 3. If required evidence is missing (`available=false`), `partial=true`, `truncated=true`,
    `ambiguous=true`, or `correlation.level != "corroborated"`, record those gaps in `missing_information`.
 4. `attack_hypothesis.mitre_attack`: set `included=true` and a valid `technique_id` (e.g. `T1110`)
@@ -75,7 +77,7 @@ def build_prompt(
         kb_sections.append("NO_KB_CONTEXT: no knowledge-base context retrieved")
     else:
         for chunk in rag_chunks:
-            sanitized_chunk = sanitize_value(chunk)
+            sanitized_chunk = sanitize_value(chunk, max_str=4000)
             if isinstance(sanitized_chunk, dict):
                 sanitized_chunk.setdefault("doc_id", "unknown")
                 sanitized_chunk.setdefault("source_url", "unknown")

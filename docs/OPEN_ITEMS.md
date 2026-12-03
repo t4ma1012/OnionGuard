@@ -8,7 +8,7 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | `community_id` có bật trong Suricata/Zeek của SO không | `soar/integration` | xem 1 bản ghi eve/conn.log có trường `community_id` | **ĐÃ XÁC MINH** (có sẵn dạng `1:<base64>`, không tự tính lại) |
 | Cách lấy PCAP programmatic trên bản SO free | `soar/integration/pcap.py` | thử `/nsm/suripcap/` hoặc SOC PCAP UI | Chưa xác minh |
 | Nhà cung cấp/model LLM | `soar/ai/llm` | chọn theo mục 12 spec | Chưa xác minh |
-| Model embedding | (Phase 4) | — | Chưa xác minh |
+| Model embedding | `soar/rag/store.py` | Phase 4 dùng TF-IDF (D13); chỉ cần model nếu muốn embedding thật | Chưa dùng |
 | Định dạng Zeek trên SO (JSON với `ts` hay TSV) | `soar/integration/normalize.py` | Xem trực tiếp 1 dòng `/nsm/zeek/logs/current/conn.log` trên SO | **ĐÃ XÁC MINH** (JSON từng dòng, `ts` epoch float, có field mở rộng như `ja4`/`orig_mac_oui`, bỏ TODO) |
 | Đường dẫn và cấu trúc xoay file Zeek trong thư mục ngày | `soar/integration/adapter_a_file.py` | Kiểm tra `/nsm/zeek/logs/current` và `/nsm/zeek/logs/YYYY-MM-DD/` trên SO | **ĐÃ XÁC MINH** (`current` là symlink tới `/nsm/zeek/spool/logger`; xoay mỗi giờ sang `<YYYY-MM-DD>/<type>.<HH:MM:SS>-<HH:MM:SS>.log.gz`; không giả định có `ftp.log`/`http.log`, bỏ TODO) |
 | Endpoint, index pattern và cơ chế xác thực Elasticsearch nội bộ trên SO (Adapter B) | `soar/integration/adapter_b_es.py` | Kiểm tra cấu hình Elasticsearch / Elastic Agent trên SO | Chưa xác minh |

@@ -1,0 +1,25 @@
+# Phase 4 RAG: CHỈ tài liệu nội bộ trong repo (allowlist). Không tải gì từ ngoài.
+# labels: nhãn tấn công được phép truy hồi đoạn đó; "general" luôn được phép.
+max_chunk_chars: 1200
+overlap_chars: 150
+top_k: 3
+# shortcut: ngưỡng chọn trên chính bộ truy vấn mẫu nhỏ, chỉnh lại khi KB hoặc bộ truy vấn lớn hơn.
+min_score: 0.08
+sources:
+  - path: docs/spec/02_SECURITY_ONION_AI_SOAR_2.md
+    sections:
+      - {heading: "UC01 ", labels: [recon]}
+      - {heading: "UC02 ", labels: [brute-force-ftp]}
+      - {heading: "UC03 ", labels: [ftp-abuse]}
+      - {heading: "UC04 ", labels: [sqli]}
+      - {heading: "UC05 ", labels: [dos]}
+      - {heading: "UC06 ", labels: [exfil]}
+      - {heading: "UC07 ", labels: [c2]}
+      - {heading: "4.10. ", labels: [general]}
+      - {heading: "8.3. ", labels: [general]}
+      - {heading: "10.1b. ", labels: [brute-force-ftp, dos]}
+      - {heading: "10.3b. ", labels: [brute-force-ftp, dos]}
+      - {heading: "15.2. ", labels: [general]}
+  - path: docs/DECISIONS.md
+    sections:
+      - {heading: "Quyết định", labels: [brute-force-ftp]}
