@@ -187,3 +187,13 @@
 | 12-03 08:12 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv310/bin/python - <<'EOF' import asyncio… |  |
 | 12-03 08:12 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' from pathlib import Path d… |  |
 | 12-03 08:13 | claude | tạo scripts/setup_vic_soar_exec.md |  |
+| 12-03 08:13 | Gemini:agy | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && cat >> docs/DECISIONS.md <<'EOF' / D15 / Wra… |  |
+| 12-03 08:13 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && R=/tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-… |  |
+| 12-03 08:13 | GPT:codex | --skip-git-repo-check -m gpt-6.2-sol -c model_reasoning_effort=high -s read-only "$P" < /dev/null > codex-rev… |  |
+| 12-03 08:14 | Gemini:agy | cd /tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-m-ng-m-y-t-nh-n-ng-cao-----n-LT/8af51268-720b-4429-8ff1-5e235371… |  |
+| 12-03 08:14 | Gemini:agy | cd /tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-m-ng-m-y-t-nh-n-ng-cao-----n-LT/8af51268-720b-4429-8ff1-5e235371… |  |
+| 12-03 08:14 | claude | tạo tests/safety/test_tc10.py |  |
+| 12-03 08:14 | claude | tạo soar/evaluation.py |  |
+| 12-03 08:15 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && mv soar/evaluation.py fixtures/run_evaluatio… |  |
+| 12-03 08:15 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' from pathlib import Path d… |  |
+| 12-03 08:16 | claude | tạo docs/CHECKLIST_SANG_MAI.md |  |
