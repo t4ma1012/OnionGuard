@@ -10,6 +10,14 @@ class LLMUnavailable(Exception):
     """Raised when an LLM backend cannot be reached, lacks credentials, or errors."""
 
 
+class LLMRateLimited(LLMUnavailable):
+    """HTTP 429: the account's quota or rate limit is used up. Asking again soon only makes it worse."""
+
+
+class LLMOverloaded(LLMUnavailable):
+    """HTTP 503: the provider's servers are overloaded. A short, bounded retry is reasonable."""
+
+
 @dataclass(frozen=True)
 class LLMResponse:
     """Normalized response returned by an LLMClient implementation."""

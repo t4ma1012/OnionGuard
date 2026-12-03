@@ -123,14 +123,17 @@ def synthetic_bundle(key: bytes) -> EvidenceBundle:
     return bundle
 
 
-async def check_llm(
-    settings: Settings, env: MutableMapping[str, str], transport: httpx.AsyncBaseTransport | None = None
+async def _try_model(
+    settings: Settings,
+    env: MutableMapping[str, str],
+    transport: httpx.AsyncBaseTransport | None,
+    deadline: float,
 ) -> int:
     key = secrets.token_bytes(32)
     bundle = synthetic_bundle(key)
     fake = rule_based_triage(bundle, settings).model_dump_json()
     choice = select_llm(settings, lambda _s, _u: fake, env, transport=transport)
-    print(f"LLM: {choice.description}")
+    print(f"LLM: {choice.description}", flush=True)
     if not choice.real:
         return USAGE
     try:
@@ -142,16 +145,42 @@ async def check_llm(
         service = TriageService(
             choice.client, settings, AuditLog(Path(tmp) / "audit.jsonl"), key, settings.llm_max_tokens, kb
         )
-        out = await service.triage(bundle)
-    print(f"trạng thái: {out.status} (số lần gọi: {out.attempts})")
+        try:
+            out = await asyncio.wait_for(service.triage(bundle), max(deadline - time.monotonic(), 0.001))
+        except asyncio.TimeoutError:  # builtin TimeoutError only aliases it from 3.11
+            print("hết tổng thời gian cho phép")
+            return FAILED
+    print(f"trạng thái: {out.status} (số lần có trả lời: {len(out.usage)})")
     for use in out.usage:
         print(f"  model={use['model']} in={use['input_tokens']} out={use['output_tokens']} "
               f"{use['latency_ms']:.0f} ms")
     for message in (*out.errors, *out.warnings):
-        print(f"  - {_mask(message, env)[:300]}")
+        print(f"  - {_mask(message, env)[:600]}")
     if out.triage is not None:
         print(f"nhãn={out.triage.attack_hypothesis.label} đề xuất={out.triage.recommended_response.action}")
     return OK if out.status == "ok" else FAILED
+
+
+async def check_llm(
+    settings: Settings,
+    env: MutableMapping[str, str],
+    models: Sequence[str],
+    budget: float,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> int:
+    """Try each model in turn until one answers with JSON the validator accepts, within *budget* seconds."""
+    deadline = time.monotonic() + budget
+    for model in models:
+        if time.monotonic() >= deadline:
+            print("hết tổng thời gian cho phép")
+            break
+        result = await _try_model(settings.model_copy(update={"llm_model": model}), env, transport, deadline)
+        if result == OK:
+            print(f"MODEL HỢP LỆ: {model}  (bạn chốt rồi điền vào llm_model)")
+        if result != FAILED:
+            return result
+    print("không model nào trả JSON hợp lệ qua validator")
+    return FAILED
 
 
 async def check_telegram(
@@ -216,13 +245,16 @@ def main(
     parser.add_argument("--env-file", required=True, help="chỉ đọc " + ", ".join(ALLOWED))
     parser.add_argument("--config", default="config/settings.yaml")
     parser.add_argument("--analysts", help="mặc định: analysts_path trong cấu hình")
-    parser.add_argument("--model", help="thử một model khác llm_model trong cấu hình")
+    parser.add_argument("--model", action="append", help="model cần thử thay llm_model; lặp lại, tối đa 3")
+    parser.add_argument("--budget", type=float, default=120.0, help="tổng số giây cho --llm")
     parser.add_argument("--wait", type=float, default=120.0, help="giây chờ bấm nút Telegram")
     what = parser.add_mutually_exclusive_group(required=True)
     what.add_argument("--list-models", action="store_true")
     what.add_argument("--llm", action="store_true")
     what.add_argument("--telegram", action="store_true")
     args = parser.parse_args(argv)
+    if args.model and len(set(args.model)) > 3:
+        parser.error("tối đa 3 model")
     env = os.environ if env is None else env
     try:
         loaded = load_env_file(args.env_file)
@@ -232,12 +264,10 @@ def main(
     env.update(loaded)  # the LLM client reads its key from the process environment
     try:
         settings = load_settings(args.config)
-        if args.model:
-            settings = settings.model_copy(update={"llm_model": args.model})
         if args.list_models:
             return asyncio.run(list_models(settings, env, transport))
         if args.llm:
-            return asyncio.run(check_llm(settings, env, transport))
+            return asyncio.run(check_llm(settings, env, args.model or [settings.llm_model], args.budget, transport))
         return asyncio.run(check_telegram(args.analysts or settings.analysts_path, env, args.wait, transport))
     except Exception as exc:  # a traceback could carry a URL or a header: type and masked text only
         print(f"lỗi: {type(exc).__name__}: {_mask(str(exc), env)[:300]}", file=sys.stderr)

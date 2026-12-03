@@ -9,8 +9,14 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
+import structlog
 
-from soar.ai.llm.base import LLMResponse, LLMUnavailable
+from soar.ai.llm.base import LLMOverloaded, LLMRateLimited, LLMResponse, LLMUnavailable
+from soar.ai.sanitize import cap, strip_control
+
+_LOGGER = structlog.get_logger(__name__)
+# 503 back-off as multiples of retry_base_seconds: with the default 2 s that is 2 s, 5 s, 15 s.
+_OVERLOAD_STEPS = (1.0, 2.5, 7.5)
 
 
 class OpenAICompatClient:
@@ -37,13 +43,37 @@ class OpenAICompatClient:
         self._retry_base, self._retry_max = retry_base_seconds, retry_max_seconds
         self._sleep = sleep
 
-    def _delay(self, resp: httpx.Response, attempt: int) -> float:
-        """Honour ``Retry-After`` seconds if given, else back off exponentially; both are capped."""
+    def _retry_after(self, resp: httpx.Response) -> float | None:
+        """Seconds from ``Retry-After``, or None when absent or not a usable number."""
         try:
             wait = float(resp.headers.get("retry-after", ""))
         except ValueError:
-            wait = self._retry_base * 2**attempt
-        return min(max(wait, 0.0), self._retry_max) if wait == wait else self._retry_max  # NaN -> cap
+            return None
+        return max(wait, 0.0) if wait == wait else None  # NaN is unusable
+
+    def _wait(self, resp: httpx.Response, overloads: int, limits: int) -> float | None:
+        """How long to wait before asking again, or None to give up.
+
+        503 (overloaded) backs off up to ``max_retries`` times. 429 (quota) is asked again at most
+        once, and only when the server itself names a wait that fits inside the cap.
+        """
+        asked = self._retry_after(resp)
+        if resp.status_code == 503 and overloads < self._max_retries:
+            if asked is None:
+                asked = self._retry_base * _OVERLOAD_STEPS[min(overloads, len(_OVERLOAD_STEPS) - 1)]
+            return min(asked, self._retry_max)
+        if resp.status_code == 429 and limits == 0 and self._max_retries > 0:
+            return asked if asked is not None and asked <= self._retry_max else None
+        return None
+
+    @staticmethod
+    def _error(resp: httpx.Response, api_key: str) -> LLMUnavailable:
+        """Status plus the provider's own words: untrusted text, so key-masked, cleaned and capped."""
+        body = cap(" ".join(strip_control(resp.text.replace(api_key, "***")).split()), 300)
+        kind, what = {429: (LLMRateLimited, " hết hạn mức"), 503: (LLMOverloaded, " máy chủ quá tải")}.get(
+            resp.status_code, (LLMUnavailable, "")
+        )
+        return kind(f"OpenAI-compatible HTTP error: status={resp.status_code}{what} body={body}")
 
     async def complete(
         self,
@@ -75,17 +105,26 @@ class OpenAICompatClient:
         start = time.perf_counter()
         try:
             async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
-                for attempt in range(self._max_retries + 1):
+                overloads = limits = 0
+                while True:
                     resp = await client.post(url, headers=headers, json=payload)
-                    if resp.status_code != 429 or attempt == self._max_retries:
+                    wait = self._wait(resp, overloads, limits)
+                    if wait is None:
                         break
-                    await self._sleep(self._delay(resp, attempt))
+                    limited = resp.status_code == 429
+                    limits += limited
+                    overloads += not limited
+                    _LOGGER.warning(
+                        "llm_rate_limited" if limited else "llm_overloaded",
+                        status=resp.status_code, model=self._model, wait_seconds=wait,
+                    )
+                    await self._sleep(wait)
         except httpx.HTTPError as exc:
             raise LLMUnavailable(f"OpenAI-compatible request failed: {type(exc).__name__}") from exc
         latency_ms = (time.perf_counter() - start) * 1000.0
 
         if resp.status_code >= 400:
-            raise LLMUnavailable(f"OpenAI-compatible HTTP error: status={resp.status_code}")
+            raise self._error(resp, api_key)
 
         try:
             data = resp.json()

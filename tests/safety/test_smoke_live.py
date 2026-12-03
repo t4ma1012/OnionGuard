@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import httpx
 import pytest
 
 from soar import smoke_live
+from soar.ai.fallback_rules import rule_based_triage
 from soar.common.config import load_settings
 from tests.safety.botapi_server import TOKEN, BotServer
 
@@ -66,6 +68,53 @@ def test_llm_check_goes_through_the_validator_with_synthetic_data(
     assert code == 1 and "triage_failed" in out and len(sent) == 2  # one repair, then rejected
     assert "SMOKE TEST synthetic" in sent[0] and KEY not in out + sent[0]
     assert json.loads(sent[0])["model"] == "m-test"
+
+
+def test_llm_check_tries_models_in_order_and_names_the_first_valid_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    seen: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append(body["model"])
+        if body["model"] == "m-busy":
+            return httpx.Response(429, text=f"quota {KEY}")
+        alert = body["messages"][1]["content"]
+        assert "SMOKE TEST synthetic" in alert
+        return httpx.Response(200, json={"choices": [{"message": {"content": answers[0]}}]})
+
+    answers: list[str] = []
+    settings = load_settings("config/settings.yaml")
+    real_bundle = smoke_live.synthetic_bundle
+
+    def remember(key: bytes) -> object:
+        bundle = real_bundle(key)
+        answers[:] = [rule_based_triage(bundle, settings).model_dump_json()]
+        return bundle
+
+    monkeypatch.setattr(smoke_live, "synthetic_bundle", remember)
+    argv = args(tmp_path, "--llm", "--model", "m-busy", "--model", "m-good", "--model", "m-unused")
+    assert smoke_live.main(argv, {}, httpx.MockTransport(handle)) == 0
+    out = capsys.readouterr().out
+    assert seen == ["m-busy", "m-good"] and "MODEL HỢP LỆ: m-good" in out
+    assert "429 hết hạn mức" in out and "quota ***" in out and KEY not in out
+
+
+def test_llm_check_stops_at_the_time_budget(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+
+    async def hang(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(30)
+        raise AssertionError("unreachable")
+
+    argv = args(tmp_path, "--llm", "--model", "a", "--model", "b", "--budget", "0.2")
+    assert smoke_live.main(argv, {}, httpx.MockTransport(hang)) == 1
+    out = capsys.readouterr().out
+    assert "hết tổng thời gian" in out and "LLM: openai_compat:b" not in out
 
 
 def test_llm_check_refuses_without_a_model(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

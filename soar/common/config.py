@@ -122,7 +122,7 @@ class Settings(BaseModel):
     llm_timeout_seconds: float = Field(default=30.0, gt=0.0)
     llm_api_key_env: str | None = None
     llm_max_tokens: int = Field(default=4096, ge=256, le=65536)
-    llm_max_retries: int = Field(default=3, ge=0, le=5)  # only on HTTP 429
+    llm_max_retries: int = Field(default=3, ge=0, le=5)  # HTTP 503; a 429 is retried at most once
     llm_retry_base_seconds: float = Field(default=2.0, ge=0.0)
     llm_retry_max_seconds: float = Field(default=30.0, ge=0.0, le=120.0)
 
