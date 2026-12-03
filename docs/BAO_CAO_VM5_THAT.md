@@ -243,6 +243,7 @@ Giờ dưới đây là UTC (giờ VN = UTC+7). Nguồn: `/var/log/soar/audit.js
 | 19:17:54 | "Phân tích AI": xử lý được |
 | 19:18:45, 19:19:31 | "Bằng chứng", "Thêm ngữ cảnh": nhận nút nhưng gửi trả lời lỗi (`telegram_update_error`), câu trả lời bị mất |
 | 19:29:08 | "Duyệt" (bấm trước đó, nằm chờ) được xử lý: policy cho phép, DRY-RUN, `active` |
+| 19:59:10 | hết 30 phút: tự `action_rolled_back` (2 giây sau giờ hết hạn) |
 
 ### Vì sao nút không phản hồi
 - 19:27–19:28 VM5 không nối được `api.telegram.org` (hơn 11 lần thử), cùng lúc WSL/Windows nối được 6/6 và VM5 vẫn gọi được Gemini.
@@ -256,7 +257,7 @@ Giờ dưới đây là UTC (giờ VN = UTC+7). Nguồn: `/var/log/soar/audit.js
 
 ### Groq
 - Cấu hình sửa tay trên VM5 có dấu `` ` `` thừa trước `https` (dịch vụ sẽ âm thầm dùng FakeLLM) và dùng `llama-3.1-8b-instant`, model [Groq đã ngừng 16/08/2026](https://console.groq.com/docs/deprecations) cho tài khoản free/developer. Đổi sang `openai/gpt-oss-20b` (người dùng chọn, `1ceea99`, D39).
-- Đo trên VM5 bằng bằng chứng **giả**, tổng 8 lần gọi:
+- Đo trên VM5 bằng bằng chứng **giả**, tổng 8 lần gọi API (1 lấy danh sách model, 7 phân tích):
 
 | Bằng chứng | Kết quả |
 |---|---|
