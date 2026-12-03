@@ -35,14 +35,12 @@ sudo bash morning_vm5.sh --dry-run
 - [ ] Mục 1 `[OK]`: `/etc/soar/secrets.env` đúng quyền, đúng hai biến `GEMINI_API_KEY`, `TELEGRAM_BOT_TOKEN`.
 - [ ] Mục 2: xem các dòng sẽ thêm. Nếu báo **không nhận ra định dạng**: script không sửa gì; tự thêm hai tên miền
       theo đúng kiểu của file, hoặc gửi nội dung `egress.conf` cho Claude.
-- [ ] Mục 3: ghi lại **cái gì đọc `egress.conf`**. Nếu là một systemd unit:
+- [ ] Mục 3: trên VM5, `egress.conf` được `/usr/local/sbin/vm5-egress.sh` đọc, chạy bởi `vm5-egress.service`:
 
 ```bash
-sudo bash morning_vm5.sh --apply-unit <tên unit>
+sudo bash morning_vm5.sh --apply-unit vm5-egress.service
 ```
 
-  Nếu là script hay file nftables khác: chạy `sudo bash morning_vm5.sh`, rồi tự áp lại theo cách bạn đã cài,
-  rồi chạy `sudo bash morning_vm5.sh` lần nữa. Nếu **không có gì** đọc file đó thì firewall phải sửa tay.
 - [ ] Lần chạy cuối phải ra `KẾT QUẢ: đạt.`: hai đích mới tới được, `1.1.1.1`, `8.8.8.8`, `example.com`,
       `api.openai.com` bị chặn, `ip_forward = 0`.
 
@@ -90,7 +88,7 @@ Không điền model: LLM giả. Không điền người duyệt: không ai duy�
 ## Chưa kiểm chứng (có thể phải sửa sáng mai)
 
 - Gemini endpoint tương thích OpenAI có nhận `response_format=json_object` và `max_tokens` với model bạn chọn.
-- Cách `/usr/local/sbin/vm5-egress.sh` áp `egress.conf` vào firewall (định dạng file đã biết và script đã hiểu).
+- Firewall cho phép theo IP, làm mới mỗi 10 phút; IP của Gemini đổi thường xuyên nên có thể lúc được lúc không.
 - Unit systemd trên VM5, nhất là lệnh bật/tắt live bằng `systemctl edit`.
 - Python 3.10.12 của VM5 (đã kiểm trên 3.10.22).
 - Bật LLM thật nghĩa là tóm tắt log lab (đã che dữ liệu nhạy cảm) rời mạng lab, tới Google và Telegram.
