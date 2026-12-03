@@ -1,40 +1,57 @@
-# Checklist sáng mai (bạn tự làm; Claude chưa chạy bước nào dưới đây)
+# Checklist sáng mai — làm đúng theo thứ tự (bạn tự chạy)
 
-Claude **không đọc** `/var/lib/soar/readonly/secrets.env`, không nối OpenAI/Telegram thật, không chạy gì trên VM5.
+Claude **chưa** SSH vào VM nào, **chưa** đọc file bí mật, **chưa** gọi Gemini hay Telegram thật. Mọi thứ mới chạy
+trên fixture trong WSL. Gặp bước không đạt thì dừng ở đó.
 
-## 0. Biết trước: có key rồi vẫn chưa chạy thật được
+## 0. Chuẩn bị
 
-Còn thiếu 3 mảnh code (cần bạn đồng ý, xem `docs/CAU_HOI.md`):
+- [ ] Chụp **snapshot VM5** trong VMware.
+- [ ] Chọn tên model Gemini trong tài khoản của bạn (Claude không đoán tên).
+- [ ] Mở bot trên Telegram, bấm **Start**, gửi một tin bất kỳ (để bước 1 thấy ID của bạn).
 
-| Thiếu | Hiện có |
-|---|---|
-| Chỗ chọn LLM theo cấu hình | `OpenAICompatClient` đã viết, nhưng `cli_readonly` luôn dùng FakeLLM |
-| Client Telegram Bot API thật (gửi, sửa tin, nhận nút bấm) | chỉ có `FakeTelegram` |
-| Chương trình chạy liên tục nối đọc log → triage → bot → policy → executor → reconciler (Phase 8) | các mảnh đã có và có test, chưa có `soar/app.py` |
-
-## 1. Giá trị cần chuẩn bị
-
-| Việc | Tên / nơi đặt | Giá trị |
-|---|---|---|
-| Key LLM | biến môi trường `OPENAI_API_KEY` (trong file bí mật) | bạn đã dán |
-| Token bot | biến môi trường `TELEGRAM_BOT_TOKEN` (trong file bí mật) | bạn đã dán |
-| Provider | `config/settings.yaml` → `llm_provider` | `openai_compat` (tên đề xuất, code chọn provider chưa viết) |
-| Địa chỉ API | `llm_base_url` | `https://api.openai.com/v1` |
-| Model | `llm_model` | **bạn chọn** theo danh sách model trong tài khoản; Claude không đoán tên. Client gửi `max_tokens` và `response_format=json_object`: chọn model nhận hai tham số này, hoặc báo để sửa client |
-| Tên biến chứa key | `llm_api_key_env` | `OPENAI_API_KEY` |
-| Người duyệt | `config/analysts.yaml` | Telegram user ID (số) của bạn, `role: senior_analyst` |
-
-Nếu bạn chỉ thấy đoạn đầu key trong chat nào đó thì không sao; nếu từng gửi **đủ** key vào đâu, hãy thu hồi và tạo lại.
-
-### Lấy Telegram user ID
-
-Nhắn một tin bất kỳ cho bot của bạn, rồi trên máy có Internet (máy của bạn, không phải VM5):
+## 1. Lấy Telegram user ID (trên máy bạn có Internet, không phải VM5)
 
 ```bash
 read -rs T; curl -s "https://api.telegram.org/bot$T/getUpdates"; unset T
 ```
 
-Tìm `"from":{"id":<số>` và `"chat":{"id":<số>,"type":"private"}`. Điền vào `config/analysts.yaml`:
+Tìm `"from":{"id":<số>` và `"chat":{"id":<số>,"type":"private"}`. Không dán output hay URL có token vào chat.
+Làm bước này **trước** khi dịch vụ chạy (dịch vụ sẽ nhận mất các update).
+
+## 2. Chép code mới sang VM5 (WSL, thư mục dự án)
+
+```bash
+tar --exclude=__pycache__ -cf - soar config scripts docs/spec docs/DECISIONS.md requirements.lock \
+  | ssh lab-vm5-ai-soar 'rm -rf ~/soar-deploy/new && mkdir -p ~/soar-deploy/new && tar -xf - -C ~/soar-deploy/new'
+```
+
+## 3. Kiểm tra bí mật và mở egress (trên VM5)
+
+```bash
+cd ~/soar-deploy/new/scripts
+sudo bash morning_vm5.sh --dry-run
+```
+
+- [ ] Mục 1 `[OK]`: `/etc/soar/secrets.env` đúng quyền, đúng hai biến `GEMINI_API_KEY`, `TELEGRAM_BOT_TOKEN`.
+- [ ] Mục 2: xem các dòng sẽ thêm. Nếu báo **không nhận ra định dạng**: script không sửa gì; tự thêm hai tên miền
+      theo đúng kiểu của file, hoặc gửi nội dung `egress.conf` cho Claude.
+- [ ] Mục 3: ghi lại **cái gì đọc `egress.conf`**. Nếu là một systemd unit:
+
+```bash
+sudo bash morning_vm5.sh --apply-unit <tên unit>
+```
+
+  Nếu là script hay file nftables khác: chạy `sudo bash morning_vm5.sh`, rồi tự áp lại theo cách bạn đã cài,
+  rồi chạy `sudo bash morning_vm5.sh` lần nữa. Nếu **không có gì** đọc file đó thì firewall phải sửa tay.
+- [ ] Lần chạy cuối phải ra `KẾT QUẢ: đạt.`: hai đích mới tới được, `1.1.1.1`, `8.8.8.8`, `example.com`,
+      `api.openai.com` bị chặn, `ip_forward = 0`.
+
+## 4. Cài code và điền cấu hình (trên VM5)
+
+Làm `scripts/install_soar_app.md` **mục 2 và 3**:
+
+- [ ] `config/settings.yaml`: `llm_model: "<tên model Gemini>"`.
+- [ ] `config/analysts.yaml`:
 
 ```yaml
 language: vi
@@ -42,65 +59,38 @@ analysts:
   - {user_id: <số from.id>, chat_id: <số chat.id>, role: senior_analyst}
 ```
 
-Không đưa output của `getUpdates` hay URL có token vào chat/ảnh chụp.
+## 5. Chạy dịch vụ ở DRY-RUN
 
-## 2. Mở egress trên VM5 (bạn quyết, làm bằng quyền của bạn)
+Làm `scripts/install_soar_app.md` **mục 4**.
 
-Chỉ cần TCP 443 tới:
+- [ ] Log có `LLM=openai_compat:<model>; Telegram=on; analysts=1; executor=DRY-RUN`.
+- [ ] Không có `telegram_delivery_failed` hay `loop_error` lặp lại.
 
-- `api.openai.com`
-- `api.telegram.org`
+## 6. Thử đầu-cuối với tấn công thật trên lab
 
-Xem cấu hình egress đang dùng (`/etc/soar/egress.conf` và rule firewall hiện có) rồi thêm đúng hai tên này; giữ
-chặn mọi đích khác và `ip_forward=0`. Claude chưa kiểm tra định dạng file đó. Nên chụp snapshot VM5 trước.
+- [ ] Chạy lại brute-force FTP từ Kali sang VIC; chờ khoảng 5–6 phút.
+- [ ] Nhận một tin cảnh báo có `[DRY-RUN]`. Nếu đầu tin ghi "LLM không trả lời được" hoặc "LLM giả lập" thì Gemini
+      chưa được dùng: xem `sudo grep triage_ /var/log/soar/audit.jsonl | tail -3` (lỗi 429, model sai, JSON bị cắt).
+      JSON bị cắt thì tăng `llm_max_tokens`.
+- [ ] Bấm **Bằng chứng**, **Phân tích AI**, rồi **Duyệt**: trạng thái thành `active` (DRY-RUN), 30 phút sau `rolled_back`.
+- [ ] Tắt VM5 đột ngột (Power Off trong VMware) lúc còn một yêu cầu chờ duyệt, bật lại: không có yêu cầu thứ hai.
+- [ ] Kiểm tra audit (mục 4 của hướng dẫn cài) ra OK.
+- [ ] Ổn thì `sudo systemctl enable soar-app`.
 
-Lưu ý: bật LLM thật nghĩa là tóm tắt log lab (đã qua bước che dữ liệu nhạy cảm) rời mạng lab; tin Telegram cũng vậy.
+## 7. Chặn thật (để sau, khi bạn quyết)
 
-## 3. Chuyển file bí mật về /etc/soar (trên VM5, bạn tự chạy)
+1. [ ] Snapshot VIC; làm `scripts/setup_vic_soar_exec.md`, thử bằng IP giả `10.10.10.250`.
+2. [ ] `/etc/soar/keys/soar_exec` thuộc `soar` quyền 600; `/etc/soar/known_hosts` có host key của VIC.
+3. [ ] Làm `scripts/install_soar_app.md` **mục 5** (`SOAR_EXECUTOR_LIVE=1` bằng drop-in, không ghi vào file bí mật).
 
-```bash
-sudo install -o root -g soar -m 0640 /var/lib/soar/readonly/secrets.env /etc/soar/secrets.env
-sudo ls -l /etc/soar/secrets.env            # phải là -rw-r----- root soar
-sudo -u soar test -r /etc/soar/secrets.env && echo "soar doc duoc"
-sudo shred -u /var/lib/soar/readonly/secrets.env
-```
+## Mặc định an toàn nếu bạn dừng giữa chừng
 
-`root:soar 640`: tiến trình `soar` đọc được nhưng không sửa được. Snapshot VM đã chụp khi file còn ở chỗ cũ vẫn chứa key.
+Không điền model: LLM giả. Không điền người duyệt: không ai duyệt được. Không làm bước 7: không rule nào được áp.
 
-## 4. Cách `vm5_run.sh` sẽ nạp bí mật (mới viết ở đây, CHƯA thêm vào script, chưa chạy)
+## Chưa kiểm chứng (có thể phải sửa sáng mai)
 
-Thêm trước dòng `exec`:
-
-```bash
-SECRETS=/etc/soar/secrets.env
-if [ -r "$SECRETS" ]; then
-  # chỉ nhận đúng hai biến; KHÔNG dùng "source" để file này không thể chạy lệnh
-  while IFS='=' read -r name value || [ -n "$name" ]; do
-    case "$name" in
-      OPENAI_API_KEY | TELEGRAM_BOT_TOKEN) export "$name=$value" ;;
-    esac
-  done <"$SECRETS"
-fi
-```
-
-Cố ý **không** nạp `SOAR_EXECUTOR_LIVE` từ file: bật chế độ chặn thật phải là việc bạn gõ tay lúc chạy.
-
-## 5. Đưa code mới lên VM5 (khi bạn muốn)
-
-Khác bản đang cài: thêm `soar/rag`, `soar/telegram`, `soar/response`, `config/policies`, `config/analysts.yaml`,
-`config/rag_sources.yaml`. RAG đọc tài liệu từ repo nên phải copy thêm `docs/spec` và `docs/DECISIONS.md`.
-Không cần wheel mới. Lệnh (từ WSL), rồi cài bằng quyền của bạn theo `scripts/deploy_vm5.md`:
-
-```bash
-tar --exclude=__pycache__ -cf - soar config scripts docs/spec docs/DECISIONS.md requirements.lock \
-  | ssh lab-vm5-ai-soar 'mkdir -p ~/soar-deploy && tar -xf - -C ~/soar-deploy'
-```
-
-## 6. Executor / VIC
-
-1. Làm theo `scripts/setup_vic_soar_exec.md` (snapshot VIC trước), thử bằng IP giả `10.10.10.250`.
-2. Để mặc định DRY-RUN. Chỉ đặt `SOAR_EXECUTOR_LIVE=1` sau khi đã có Phase 8 và đã thử dry-run trên lab.
-
-## 7. Mặc định an toàn nếu bạn không làm gì
-
-Không ai duyệt được (danh sách rỗng), executor dry-run, LLM giả, không tin nào gửi ra ngoài, không rule nào được áp.
+- Gemini endpoint tương thích OpenAI có nhận `response_format=json_object` và `max_tokens` với model bạn chọn.
+- Định dạng thật của `egress.conf` và cách nó được áp vào firewall.
+- Unit systemd trên VM5, nhất là lệnh bật/tắt live bằng `systemctl edit`.
+- Python 3.10.12 của VM5 (đã kiểm trên 3.10.22).
+- Bật LLM thật nghĩa là tóm tắt log lab (đã che dữ liệu nhạy cảm) rời mạng lab, tới Google và Telegram.

@@ -201,3 +201,36 @@
 | 12-03 08:18 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && cat > $TMPDIR/fix.py 2>/dev/null <<'EOF' // … |  |
 | 12-03 08:19 | Gemini:agy | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && S=/tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-… |  |
 | 12-03 08:19 | claude | tạo docs/GIAI_THICH/2026-12-03-phase-4-7.md |  |
+| 12-03 08:19 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && S=/tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-… |  |
+| 12-03 08:51 | claude | python3 - <<'EOF' import re,glob,os p=os.path.expanduser("~/.claude/projects/-mnt-d-HK3-NT534-An-to-n-m-ng-m-… |  |
+| 12-03 08:51 | claude | python3 - <<'EOF' import os,json p=os.path.expanduser("~/.claude/projects/-mnt-d-HK3-NT534-An-to-n-m-ng-m-y-t… |  |
+| 12-03 08:52 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' import os,json,re,glob bas… |  |
+| 12-03 08:55 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' from pathlib import Path d… |  |
+| 12-03 08:55 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && S=/tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-… |  |
+| 12-03 08:56 | claude | tạo soar/telegram/bot_api.py |  |
+| 12-03 08:56 | claude | tạo soar/telegram/poller.py |  |
+| 12-03 08:56 | claude | sửa soar/telegram/bot.py |  |
+| 12-03 08:56 | claude | sửa soar/telegram/bot.py |  |
+| 12-03 08:56 | claude | sửa soar/telegram/api.py |  |
+| 12-03 08:56 | claude | sửa soar/telegram/api.py |  |
+| 12-03 08:56 | claude | tạo tests/safety/botapi_server.py |  |
+| 12-03 08:56 | claude | tạo tests/safety/test_bot_api.py |  |
+| 12-03 08:57 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv310/bin/python -m pytest -q 2>&1 / tail… |  |
+| 12-03 08:57 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && S=/tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-… |  |
+| 12-03 09:00 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' from pathlib import Path d… |  |
+| 12-03 09:00 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' from pathlib import Path d… |  |
+| 12-03 09:01 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' from pathlib import Path d… |  |
+| 12-03 09:02 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && cp soar/integration/service.py /tmp/claude-1… |  |
+| 12-03 09:02 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && cat >> docs/DECISIONS.md <<'EOF' / D20 / Ale… |  |
+| 12-03 09:03 | claude | tạo scripts/morning_vm5.sh |  |
+| 12-03 09:03 | claude | tạo tests/safety/test_morning_script.py |  |
+| 12-03 09:04 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && bash -n scripts/morning_vm5.sh && echo synta… |  |
+| 12-03 09:05 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv310/bin/python -m pytest -q 2>&1 / tail… |  |
+| 12-03 09:05 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' from pathlib import Path p… |  |
+| 12-03 09:06 | claude | tạo scripts/soar-app.service |  |
+| 12-03 09:06 | claude | tạo scripts/install_soar_app.md |  |
+| 12-03 09:07 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && cat > tests/safety/test_service_unit.py <<'E… |  |
+| 12-03 09:07 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' from pathlib import Path d… |  |
+| 12-03 09:10 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' from pathlib import Path d… |  |
+| 12-03 09:10 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && S=/tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-… |  |
+| 12-03 09:10 | claude | tạo docs/CHECKLIST_SANG_MAI.md |  |

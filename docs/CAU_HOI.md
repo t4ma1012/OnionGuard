@@ -1,6 +1,6 @@
 # Câu hỏi chờ bạn quyết
 
-1. **Nhà cung cấp LLM và model** (spec §12, OPEN_ITEMS). Đề xuất: Anthropic API qua NIC-EGRESS, model chốt khi có key; hiện mặc định trong `config/settings.yaml` chỉ là chỗ giữ chỗ (TODO(CONFIRM)).
+1. ~~Nhà cung cấp LLM~~ Đã chốt: Gemini qua endpoint tương thích OpenAI; còn tên model (câu 21). (Câu cũ:) **Nhà cung cấp LLM và model** (spec §12, OPEN_ITEMS). Đề xuất: Anthropic API qua NIC-EGRESS, model chốt khi có key; hiện mặc định trong `config/settings.yaml` chỉ là chỗ giữ chỗ (TODO(CONFIRM)).
 2. ~~Ngưỡng heuristic UC02/UC05?~~ Đã chốt 2026-12-03: UC02 dùng alert Suricata làm nguồn chính, heuristic Zeek chỉ phụ (DECISIONS D12). Ngưỡng UC05 vẫn chưa thử thật.
 3. ~~Python 3.14 thay 3.11?~~ Đã chốt: runtime là Python 3.10.12 trên VM5.
 7. ~~Sửa 23 lỗi mypy?~~ Đã sửa.
@@ -14,9 +14,13 @@
 12. **Gộp nhánh `vm5-readonly-run` vào `master`?** Đề xuất: gộp sau khi có review ở câu 11; chưa push.
 13. **Vân tay SSH của SO** trong `docs/BAO_CAO_CHAY_THAT.md` mục 1 chưa đối chiếu. Đề xuất: bạn chạy `for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf $f; done` trên console SO và so.
 14. **Xóa `~t4ma/soar-deploy` trên VM5?** (bản chép tạm, `survey.txt` chứa dòng log SO). Đề xuất: xóa.
-15. **Làm 3 mảnh code còn thiếu để chạy thật (chọn LLM theo cấu hình, client Telegram thật, Phase 8 `soar/app.py`)?** Đề xuất: làm, vẫn test bằng giả lập. Mặc định nếu chưa trả lời: không làm, FakeLLM/FakeTelegram.
-16. **Provider và model LLM?** Đề xuất: OpenAI-compatible (`OPENAI_API_KEY`), bạn chọn tên model. Mặc định: FakeLLM, không gửi gì ra ngoài.
+15. ~~Làm 3 mảnh code~~ Đã làm theo yêu cầu của bạn. (Câu cũ:) **Làm 3 mảnh code còn thiếu để chạy thật (chọn LLM theo cấu hình, client Telegram thật, Phase 8 `soar/app.py`)?** Đề xuất: làm, vẫn test bằng giả lập. Mặc định nếu chưa trả lời: không làm, FakeLLM/FakeTelegram.
+16. ~~Provider~~ Đã chốt Gemini, xem câu 21. (Câu cũ:) **Provider và model LLM?** Đề xuất: OpenAI-compatible (`OPENAI_API_KEY`), bạn chọn tên model. Mặc định: FakeLLM, không gửi gì ra ngoài.
 17. **Chấp nhận việc ai giữ key `soar-exec` gọi thẳng được wrapper?** Đề xuất: chấp nhận cho lab, key chỉ user `soar` đọc. Mặc định: chưa cài key trên VIC.
 18. **Policy UC05 (DoS) có được phép đề xuất chặn không, khi IP nguồn có thể giả mạo?** Đề xuất: giữ, vì vẫn cần người duyệt và rule hết hạn sau 15 phút. Mặc định: executor dry-run.
 19. **IP host Windows trên VMnet10 có phải `10.10.10.1`; ai là người duyệt (Telegram user ID, vai trò)?** Đề xuất: kiểm bằng `ipconfig`; bạn là `senior_analyst`. Mặc định: `10.10.10.1` được bảo vệ, danh sách người duyệt rỗng.
 20. **Cho `agy` quyền chạy lệnh đọc để review (allow-rule trong settings của nó)?** Đề xuất: chỉ cho lệnh đọc, bạn tự thêm; không dùng `--dangerously-skip-permissions`. Mặc định: chỉ Codex review.
+21. **Tên model Gemini?** Đề xuất: chọn model bạn có quota và hỗ trợ trả JSON. Mặc định: `TODO(CONFIRM)` → FakeLLM, không gửi gì tới Google.
+22. **Nội dung `/etc/soar/egress.conf` (`cat` trên VM5; không phải bí mật) và thứ đọc nó?** Đề xuất: chạy `morning_vm5.sh --dry-run` rồi gửi mục 2–3. Mặc định: script không sửa nếu dạng lạ.
+23. **Cho phép gửi bản chép code (không có bí mật, log SO) cho Codex/Gemini để review bước 1–6?** Lần này lệnh xuất code cho Codex bị từ chối quyền nên Claude không gửi gì. Đề xuất: cho phép review chỉ đọc trước khi bật dịch vụ. Mặc định: không gửi; code chưa có review chéo.
+24. **Alert cũ hơn 6 giờ chỉ ghi audit — đúng ý không?** Đề xuất: giữ. Muốn đổi: `alert_max_age_seconds` (0 = không giới hạn).

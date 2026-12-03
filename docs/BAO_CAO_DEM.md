@@ -25,3 +25,18 @@ jetski: no output produced — a tool required the "command" permission that hea
 - Chưa kiểm trên đúng Python 3.10.12 (không có wheel offline; một lệnh dựng môi trường thay thế bị từ chối quyền). Đã kiểm trên 3.10.22.
 - `shellcheck` không có trên máy.
 - Không SSH vào VM nào trong lần làm Phase 4–7.
+
+## Đợt sau (6 bước Gemini / Telegram / app): lệnh bị từ chối quyền
+
+Một lệnh ghép (sửa `soar/telegram/api.py`, xóa và tạo lại thư mục tạm, chép code ra đó cho Codex, xem trợ giúp
+`codex exec`) bị từ chối quyền:
+
+```
+Permission to use Bash with command cd ... && codex exec --help | grep ... has been denied.
+```
+
+- Không thử lại bằng cách khác để gửi code ra ngoài. Claude tự viết phần định giao cho Codex.
+- Phần sửa file nguồn trong lệnh đó được làm lại bằng công cụ sửa file thông thường.
+- Hệ quả: bước 1–6 **chưa có review của model khác hãng** (xem `CAU_HOI.md` câu 23).
+- Bước 4: một commit lọt 1 lỗi ruff (dòng dài trong test) vì lệnh nối sai; đã sửa và amend ngay, chưa push.
+
