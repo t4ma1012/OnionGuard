@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Wrapper chạy TRÊN VIC (cài tại /usr/local/sbin/soar_contain.sh, root:root 0755), là lệnh DUY NHẤT
+# user soar-exec được sudo. Chỉ ngăn chặn tại endpoint: DROP inbound từ một IP lab trên card mạng lab.
+#
+#   soar_contain.sh add|remove|check <ACT-YYYYMMDD-xxxxxxxx> <ip>
+#   soar_contain.sh list
+#
+# Mã thoát: 0 ok/rule đúng · 3 không có rule · 4 rule bị sửa/không khớp · 2 tham số bị từ chối · 1 lỗi khác
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+LAB_IFACE="CHANGE_ME"                                # TODO(CONFIRM): tên card mạng LAB của VIC (ip a)
+PROTECTED="10.10.10.1 10.10.10.20 10.10.10.30"       # host VMnet10, VIC, MS2
+IPTABLES="/usr/sbin/iptables"
+IP_CMD="ip"
+
+die() { echo "soar_contain: $2" >&2; exit "$1"; }
+
+check_iface() {
+  [[ "$LAB_IFACE" =~ ^[a-zA-Z0-9._-]{1,15}$ && "$LAB_IFACE" != "CHANGE_ME" && "$LAB_IFACE" != "lo" ]] \
+    || die 2 "LAB_IFACE chua duoc cau hinh"
+  local addrs
+  addrs=$("$IP_CMD" -o -4 addr show dev "$LAB_IFACE") || die 1 "khong doc duoc card $LAB_IFACE"
+  [[ "$addrs" == *" inet 10.10.10."* ]] || die 2 "$LAB_IFACE khong mang dia chi lab 10.10.10.x"
+  [[ "$addrs" != *" inet 10.10.1."* ]] || die 2 "$LAB_IFACE mang dia chi quan tri, tu choi"
+}
+
+# Liệt kê chain INPUT; lỗi liệt kê KHÔNG BAO GIỜ được coi là "không có rule".
+list_rules() { "$IPTABLES" -w -S INPUT || die 1 "khong liet ke duoc iptables"; }
+
+verb="${1:-}"
+if [[ "$verb" == "list" ]]; then
+  [[ $# -eq 1 ]] || die 2 "list khong nhan tham so"
+  rules=$(list_rules)
+  grep -oE 'SOAR-ACT-[0-9]{8}-[0-9a-f]{8}' <<<"$rules" | sort -u || true
+  exit 0
+fi
+
+[[ $# -eq 3 ]] || die 2 "dung: add|remove|check <action_id> <ip>"
+[[ "$verb" == "add" || "$verb" == "remove" || "$verb" == "check" ]] || die 2 "lenh khong ho tro"
+action_id="$2"
+ip="$3"
+[[ "$action_id" =~ ^ACT-[0-9]{8}-[0-9a-f]{8}$ ]] || die 2 "action_id khong hop le"
+# chỉ 10.10.10.1-254, không số 0 thừa, không CIDR; mọi mạng khác (kể cả 10.10.1.0/24) bị từ chối
+[[ "$ip" =~ ^10\.10\.10\.([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-4])$ ]] || die 2 "ip ngoai dai lab"
+for p in $PROTECTED; do
+  [[ "$ip" != "$p" ]] || die 2 "$ip la tai san duoc bao ve"
+done
+check_iface
+
+tag="SOAR-$action_id"
+rule=(INPUT -i "$LAB_IFACE" -s "$ip" -m comment --comment "$tag" -j DROP)
+
+# 0 = đúng một rule và đúng nội dung; 3 = không có; 4 = có tag nhưng khác nội dung hoặc bị nhân đôi
+rule_status() {
+  local rules count
+  rules=$(list_rules) || exit 1
+  count=$(grep -cE -- "--comment \"?${tag}\"?( |$)" <<<"$rules" || true)
+  [[ "$count" != "0" ]] || return 3
+  [[ "$count" == "1" ]] || return 4
+  "$IPTABLES" -w -C "${rule[@]}" 2>/dev/null || return 4
+}
+
+status=0
+rule_status || status=$?
+[[ "$status" == 0 || "$status" == 3 || "$status" == 4 ]] || die 1 "khong xac dinh duoc trang thai rule"
+
+case "$verb" in
+  check)
+    exit "$status"
+    ;;
+  add)
+    [[ "$status" != 4 ]] || die 4 "da co rule mang $tag nhung khac noi dung"
+    [[ "$status" == 3 ]] || exit 0 # đã có đúng rule này: không thêm lần hai
+    "$IPTABLES" -w -I "${rule[@]}" || die 1 "them rule that bai"
+    rule_status || die 1 "da them nhung khong xac minh duoc rule"
+    ;;
+  remove)
+    [[ "$status" != 3 ]] || exit 3
+    [[ "$status" == 0 ]] || die 4 "rule $tag da bi sua, khong tu go"
+    "$IPTABLES" -w -D "${rule[@]}" || die 1 "go rule that bai" # chỉ đúng rule này, không bao giờ -F
+    status=0
+    rule_status || status=$?
+    [[ "$status" == 3 ]] || die 1 "rule $tag van con sau khi go"
+    ;;
+esac

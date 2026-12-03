@@ -1,0 +1,16 @@
+# UC05: flood một nguồn (heuristic Zeek conn S0). TODO(CONFIRM): ngưỡng chưa thử với hping3 thật.
+policy_id: PCY-CONTAIN-DOS
+match:
+  attack_label: dos
+  min_evidence:
+    - {field: conn_states.S0, operator: ge, value: 100, evidence_source: "ev_bundle.evidence_items[zeek_conn_summary]"}
+    - {field: conn_state, operator: count_eq_ge, match_value: S0, value: 20, time_window_seconds: 10, evidence_source: "ev_bundle.evidence_items[zeek_conn_log]"}
+allow_action: endpoint_contain_ip
+action_params_schema: {target_host_id: string, management_ip: ip, lab_ip: ip, block_src_ip: ip, enforce_interface: lab}
+constraints:
+  block_scope: ["10.10.10.0/24"]
+  protected_networks: ["10.10.1.0/24", "192.168.94.0/24"]
+  max_action_duration_minutes: 15
+  approval_required: true
+  approver_min_role: senior_analyst
+rollback: auto_unblock_on_expiry

@@ -173,3 +173,17 @@
 | 12-03 08:06 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' from pathlib import Path d… |  |
 | 12-03 08:07 | claude | tạo tests/safety/test_telegram.py |  |
 | 12-03 08:07 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv310/bin/python -m pytest -q 2>&1 / tail… |  |
+| 12-03 08:07 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && printf '%s\n' '/ D14 / Telegram (Phase 5): n… |  |
+| 12-03 08:09 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && mkdir -p config/policies && cat > config/pol… |  |
+| 12-03 08:09 | claude | tạo soar/response/policy.py |  |
+| 12-03 08:09 | claude | tạo soar/response/executor.py |  |
+| 12-03 08:09 | claude | tạo soar/response/reconciler.py |  |
+| 12-03 08:10 | claude | tạo soar/response/workflow.py |  |
+| 12-03 08:10 | claude | tạo scripts/soar_contain.sh |  |
+| 12-03 08:10 | claude | tạo fixtures/scenarios.py |  |
+| 12-03 08:11 | claude | tạo tests/safety/victim.py |  |
+| 12-03 08:11 | claude | tạo tests/safety/test_response.py |  |
+| 12-03 08:12 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && sed -i '/^def test_utc_fixture_clock_is_time… |  |
+| 12-03 08:12 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv310/bin/python - <<'EOF' import asyncio… |  |
+| 12-03 08:12 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' from pathlib import Path d… |  |
+| 12-03 08:13 | claude | tạo scripts/setup_vic_soar_exec.md |  |

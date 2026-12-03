@@ -23,6 +23,7 @@ response_signature_ids: [2002383]  # ET SCAN Potential FTP Brute-Force attempt r
 protected_assets:  # không bao giờ là đối tượng bị chặn (lớp 1: từng IP)
   - "10.10.10.20"    # VIC lab
   - "10.10.10.30"    # MS2
+  - "10.10.10.1"     # TODO(CONFIRM): địa chỉ thường là host VMware trên VMnet10; bảo vệ mặc định cho an toàn
   - "10.10.1.20"     # VIC quản trị (đường SSH thực thi)
   - "10.10.1.2"      # Security Onion (mgmt)
   - "192.168.94.133" # Security Onion (NAT)

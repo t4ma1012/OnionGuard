@@ -96,6 +96,14 @@ class Settings(BaseModel):
     evidence_before_seconds: int = Field(default=300, ge=0)
     evidence_after_seconds: int = Field(default=60, ge=0)
     pcap_max_bytes: int = Field(default=2048, gt=0)
+    # Phase 5/6. Real execution is NOT a setting: only the SOAR_EXECUTOR_LIVE=1 environment flag enables it.
+    approval_ttl_seconds: int = Field(default=900, gt=0, le=3600)
+    policies_dir: str = "config/policies"
+    exec_ssh_user: str = "soar-exec"
+    exec_ssh_key_path: str = "/etc/soar/keys/soar_exec"
+    exec_known_hosts_path: str = "/etc/soar/known_hosts"
+    rollback_max_attempts: int = Field(default=5, ge=1)
+    rollback_retry_base_seconds: int = Field(default=30, gt=0)
     inventory: list[InventoryHost] = Field(default_factory=list)
     lab_cidr: str = "10.10.10.0/24"
     mgmt_cidr: str = "10.10.1.0/24"

@@ -1,0 +1,18 @@
+# UC02: nguồn CHÍNH là alert Suricata 2002383 (D12); conn.log chỉ xác nhận thêm. Chỉ có heuristic Zeek -> deny.
+policy_id: PCY-CONTAIN-FTP-BRUTE
+match:
+  attack_label: brute-force-ftp
+  min_evidence:
+    - {field: sid, operator: eq, value: "2002383", evidence_source: "ev_bundle.evidence_items[suricata_alert]"}
+    - {field: resp_p, operator: eq, value: 21, evidence_source: "ev_bundle.evidence_items[zeek_conn_summary]"}
+    # số phiên trong cửa sổ của Evidence Bundle (mặc định 300 s trước + 60 s sau alert)
+    - {field: sessions, operator: ge, value: 10, evidence_source: "ev_bundle.evidence_items[zeek_conn_summary]"}
+allow_action: endpoint_contain_ip
+action_params_schema: {target_host_id: string, management_ip: ip, lab_ip: ip, block_src_ip: ip, enforce_interface: lab}
+constraints:
+  block_scope: ["10.10.10.0/24"]
+  protected_networks: ["10.10.1.0/24", "192.168.94.0/24"]
+  max_action_duration_minutes: 30
+  approval_required: true
+  approver_min_role: senior_analyst
+rollback: auto_unblock_on_expiry

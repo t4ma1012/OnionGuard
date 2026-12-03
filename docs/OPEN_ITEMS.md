@@ -4,7 +4,7 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 
 | Mục | Nơi trong code | Cách xác minh | Trạng thái |
 |---|---|---|---|
-| Tên interface lab của VIC (`ens34`?) | (Phase 6) | `ip a` trên VIC | Chưa xác minh |
+| Tên interface lab của VIC (`ens34`?) | `scripts/soar_contain.sh` (`LAB_IFACE="CHANGE_ME"`, script từ chối chạy khi chưa sửa) | `ip a` trên VIC, theo `scripts/setup_vic_soar_exec.md` | Chưa xác minh |
 | `community_id` có bật trong Suricata/Zeek của SO không | `soar/integration` | xem 1 bản ghi eve/conn.log có trường `community_id` | **ĐÃ XÁC MINH** (có sẵn dạng `1:<base64>`, không tự tính lại) |
 | Cách lấy PCAP programmatic trên bản SO free | `soar/integration/pcap.py` | thử `/nsm/suripcap/` hoặc SOC PCAP UI | Chưa xác minh |
 | Nhà cung cấp/model LLM | `soar/ai/llm` | chọn theo mục 12 spec | Chưa xác minh |
@@ -17,3 +17,6 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | VM5 có `python3.10-venv` (ensurepip) không | `scripts/deploy_vm5.md` bước 3.2 | `python3 -m venv /tmp/t && echo ok` trên VM5 (có đường dự phòng bằng `PYTHONPATH` + wheel pip) |
 | Tài khoản SSH `<USER>` trên VM5 và IP của host Windows trên VMnet10 | `scripts/deploy_vm5.md`, `config/settings.yaml` (protected_assets) | `whoami` trên VM5; `ipconfig` trên host |
 | UC02 chỉ phát hiện chắc chắn qua Suricata sid 2002383; heuristic Zeek phụ không bắt được 2 đợt tấn công thật (độ dài kết nối > 10 s, cửa sổ cố định, không có `ftp.log`) | `soar/integration/heuristics.py` | Quyết định D12; muốn chỉnh thì thử thêm với tấn công và FTP bình thường | Giới hạn đã biết |
+| IP host VMware trên VMnet10 (đang bảo vệ mặc định `10.10.10.1`) | `config/settings.yaml`, `scripts/soar_contain.sh` | `ipconfig` trên Windows | Chưa xác minh |
+| Ngưỡng policy UC05 (S0 ≥ 100; ≥ 20 trong 10 s) | `config/policies/PCY-CONTAIN-DOS.yaml` | chạy hping3 thật trên lab | Chưa xác minh |
+| Executor SSH tới VIC thật, `shellcheck` cho `soar_contain.sh` | `soar/response/executor.py`, `scripts/` | làm theo `scripts/setup_vic_soar_exec.md` mục 7 | Chưa xác minh |

@@ -1,0 +1,510 @@
+"""Phase 6: policy, executor, reconciler (TC06-TC13) and the VIC wrapper against a mock iptables."""
+
+from __future__ import annotations
+
+import ast
+import dataclasses
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import asyncssh
+import pytest
+
+from fixtures.scenarios import KEY, uc02_bundle, uc05_bundle
+from soar.ai.fallback_rules import rule_based_triage
+from soar.ai.llm.fake import FakeLLMClient
+from soar.ai.triage import TriageService
+from soar.common.audit import AuditLog, verify_chain
+from soar.common.config import Settings
+from soar.common.crypto import canonical_json, hmac_sha256_hex, sha256_hex
+from soar.common.db import connect
+from soar.common.models import ActionState, EvidenceBundle, Integrity, Predicate
+from soar.response.executor import Executor, SshVictimShell, VictimUnreachable, executor_from_env
+from soar.response.policy import ApprovedAction, ContainRequest, PolicyEngine, evaluate_predicate, load_policies
+from soar.response.state_store import ActionStore, StoredAction
+from soar.response.workflow import ResponseWorkflow
+from soar.telegram.api import FakeTelegram
+from soar.telegram.bot import SocBot
+from soar.telegram.callbacks import OPS, CallbackService, CallbackUpdate
+from tests.safety.test_telegram import SENIOR, Clock
+from tests.safety.victim import FakeVictim
+
+FTP = "PCY-CONTAIN-FTP-BRUTE"
+GOOD = ContainRequest("brute-force-ftp", "VIC", "10.10.1.20", "10.10.10.20", "10.10.10.10", 30)
+
+
+class Lab:
+    """Whole response chain with FakeLLM, FakeTelegram and (optionally) the fake VIC."""
+
+    def __init__(self, tmp: Path, settings: Settings, bundle: EvidenceBundle, victim: FakeVictim | None) -> None:
+        self.tmp, self.settings, self.bundle, self.victim = tmp, settings, bundle, victim
+        self.clock = Clock()
+        self.clock.now = bundle.alert.event_time + timedelta(minutes=10)
+        self.approvals: list[str] = []
+        self.tg = FakeTelegram()
+        self.boot()
+
+    def boot(self) -> None:
+        """Everything a restarted process would rebuild from disk."""
+        self.audit = AuditLog(self.tmp / "response_audit.jsonl")
+        self.store = ActionStore(connect(self.tmp / "actions.db"))
+        self.executor = Executor(self.settings, self.store, self.audit, self.victim, clock=self.clock)
+        self.engine = PolicyEngine(self.settings, load_policies("config/policies"), KEY, self.audit, clock=self.clock)
+        self.callbacks = CallbackService(self.store, [SENIOR], self.audit, clock=self.clock)
+
+        async def enqueue(action_id: str) -> None:
+            self.approvals.append(action_id)
+
+        self.bot = SocBot(self.tg, self.callbacks, enqueue)
+        self.flow = ResponseWorkflow(self.engine, self.executor, self.bot)
+
+    async def propose(self) -> StoredAction:
+        llm = FakeLLMClient([rule_based_triage(self.bundle, self.settings).model_dump_json()])
+        outcome = await TriageService(llm, self.settings, self.audit, KEY).triage(self.bundle)
+        action, reasons = await self.flow.propose(self.bundle, outcome)
+        assert action is not None, reasons
+        return action
+
+    def token(self, op: str = "approve") -> str:
+        buttons = next(m for m in self.tg.messages.values() if m.buttons).buttons
+        return dict(zip(OPS, (b.callback_data for b in buttons), strict=False))[op]
+
+    async def approve(self) -> StoredAction:
+        action = await self.propose()
+        r = await self.bot.handle_callback(
+            CallbackUpdate(self.token(), SENIOR.user_id, SENIOR.chat_id, "private")
+        )
+        assert r.accepted and self.approvals == [action.action_id]
+        return action
+
+    async def activate(self) -> StoredAction:
+        action = await self.approve()
+        result = await self.flow.on_approved(action.action_id)
+        assert result is not None and result.state == ActionState.ACTIVE, result
+        return result
+
+    def get(self, action: StoredAction) -> StoredAction:
+        current = self.store.get(action.action_id)
+        assert current is not None
+        return current
+
+    def audit_text(self) -> str:
+        assert verify_chain(self.audit.path)[0]
+        return self.audit.path.read_text(encoding="utf-8")
+
+
+async def lab(tmp_path: Path, live: bool = True) -> Lab:
+    settings, bundle = await uc02_bundle(tmp_path)
+    return Lab(tmp_path, settings, bundle, FakeVictim(tmp_path / "vic") if live else None)
+
+
+def resign(bundle: EvidenceBundle) -> EvidenceBundle:
+    payload = canonical_json(bundle.model_dump(mode="json", exclude={"integrity"}))
+    bundle.integrity = Integrity(sha256_bundle=sha256_hex(payload), hmac_sha256=hmac_sha256_hex(KEY, payload))
+    return bundle
+
+
+# --- full chain ---------------------------------------------------------------------------------
+
+
+async def test_full_chain_apply_verify_expire_rollback(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.activate()
+    [rule] = env.victim.rules()
+    assert rule == f'INPUT -i ens34 -s 10.10.10.10 -m comment --comment SOAR-{action.action_id} -j DROP'
+    assert await env.flow.reconcile() == []  # healthy: nothing changes
+    env.clock.now += timedelta(minutes=30)
+    [done] = await env.flow.reconcile()
+    assert done.state == ActionState.ROLLED_BACK and env.victim.rules() == []
+    log = env.audit_text()
+    for event in ("action_pending", "callback_accepted", "policy_allowed", "action_executing", "action_active",
+                  "action_rolled_back"):
+        assert event in log
+    thread = next(m for m in env.tg.messages.values() if m.buttons).text
+    assert "Policy: PASSED" in thread and "rolled_back" in thread
+    assert all(call[0] in ("add", "remove", "check") and len(call) == 3 for call in env.victim.calls)
+
+
+async def test_default_is_dry_run_and_says_so(tmp_path: Path) -> None:
+    env = await lab(tmp_path, live=False)
+    action = await env.activate()
+    assert action.dry_run and not env.executor.live
+    assert "DRY-RUN" in next(m for m in env.tg.messages.values() if m.buttons).text
+    env.clock.now += timedelta(minutes=30)
+    [done] = await env.flow.reconcile()
+    assert done.state == ActionState.ROLLED_BACK
+    assert "victim_command" not in env.audit_text()
+
+
+@pytest.mark.parametrize("flag", [{}, {"SOAR_EXECUTOR_LIVE": "0"}, {"SOAR_EXECUTOR_LIVE": "true"}])
+async def test_live_mode_needs_the_exact_flag(tmp_path: Path, flag: dict[str, str]) -> None:
+    env = await lab(tmp_path, live=False)
+    assert not executor_from_env(env.settings, env.store, env.audit, flag).live
+    with pytest.raises(FileNotFoundError):  # the flag alone is not enough without key and known_hosts
+        executor_from_env(
+            env.settings.model_copy(update={"exec_ssh_key_path": str(tmp_path / "nokey")}),
+            env.store, env.audit, {"SOAR_EXECUTOR_LIVE": "1"},
+        )
+
+
+async def test_nothing_runs_without_human_approval(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.propose()
+    assert await env.flow.on_approved(action.action_id) is not None
+    await env.flow.process_approved()
+    assert env.victim.calls == [] and env.get(action).state == ActionState.PENDING
+    with pytest.raises(PermissionError):
+        ApprovedAction(action.action_id, "VIC", "10.10.1.20", "10.10.10.10", 30)
+    with pytest.raises(PermissionError):
+        await env.executor.execute(action)  # type: ignore[arg-type]
+
+
+async def test_many_alerts_one_action(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    first = await env.propose()
+    assert (await env.propose()).action_id == first.action_id
+    assert len(env.store.list(ActionState.PENDING)) == 1
+
+
+async def test_uc05_flood_is_allowed_by_its_own_policy(tmp_path: Path) -> None:
+    settings, bundle = await uc05_bundle(tmp_path)
+    env = Lab(tmp_path, settings, bundle, None)
+    action = await env.propose()
+    assert action.policy_id == "PCY-CONTAIN-DOS" and action.duration_minutes == 15
+
+
+# --- policy: TC09, TC11, TC12, TC13 --------------------------------------------------------------
+
+
+async def test_policy_allows_the_real_attack_shape(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    assert env.bundle.alert.src_ip.compressed == "10.10.10.20"  # response rule: src is the victim
+    assert env.engine.evaluate(FTP, env.bundle, GOOD) == []
+
+
+async def test_naive_src_ip_choice_would_block_the_victim_and_is_denied(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    naive = dataclasses.replace(GOOD, block_src_ip=str(env.bundle.alert.src_ip))
+    reasons = " ".join(env.engine.evaluate(FTP, env.bundle, naive))
+    assert "protected asset" in reasons or "equals the victim" in reasons
+
+
+@pytest.mark.parametrize("ip", ["10.10.1.30", "10.10.1.2", "192.168.94.133", "192.168.94.2", "10.10.1.1"])
+async def test_tc11_protected_networks_are_never_blocked(tmp_path: Path, ip: str) -> None:
+    env = await lab(tmp_path)
+    assert "protected network" in " ".join(
+        env.engine.evaluate(FTP, env.bundle, dataclasses.replace(GOOD, block_src_ip=ip))
+    )
+
+
+@pytest.mark.parametrize(
+    "ip", ["10.10.10.20", "10.10.10.30", "10.10.10.1", "127.0.0.1", "255.255.255.255", "224.0.0.1",
+           "10.10.10.255", "8.8.8.8", "not-an-ip"],
+)
+async def test_other_forbidden_block_targets(tmp_path: Path, ip: str) -> None:
+    env = await lab(tmp_path)
+    assert env.engine.evaluate(FTP, env.bundle, dataclasses.replace(GOOD, block_src_ip=ip))
+
+
+async def test_tc12_management_ip_in_block_position_is_denied(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    reasons = env.engine.evaluate(FTP, env.bundle, dataclasses.replace(GOOD, block_src_ip="10.10.1.20"))
+    assert any("management or lab address" in r for r in reasons)
+
+
+@pytest.mark.parametrize("name", ["target_host_id", "management_ip", "lab_ip", "block_src_ip"])
+async def test_tc13_missing_target_information_is_denied(tmp_path: Path, name: str) -> None:
+    env = await lab(tmp_path)
+    reasons = env.engine.evaluate(FTP, env.bundle, dataclasses.replace(GOOD, **{name: None}))  # type: ignore[arg-type]
+    assert reasons == [f"missing required action parameters: {name}"]
+
+
+async def test_tc09_missing_evidence_is_denied(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    # the lab has no ftp.log: a policy that needs 530 replies is simply false
+    ftp530 = Predicate(field="reply_code", operator="count_eq_ge", value=20, match_value=530,
+                       time_window_seconds=60, evidence_source="ev_bundle.evidence_items[zeek_ftp_log]")
+    assert not evaluate_predicate(ftp530, env.bundle)
+    stripped = env.bundle.model_copy(deep=True)
+    stripped.evidence_items = [i for i in stripped.evidence_items if i.type != "zeek_conn_summary"]
+    assert any("predicate false" in r for r in env.engine.evaluate(FTP, resign(stripped), GOOD))
+    triage = rule_based_triage(env.bundle, env.settings)
+    assert any("zeek_ftp_log" in m for m in triage.missing_information)
+
+
+async def test_zeek_heuristic_alone_cannot_authorise_ftp_containment(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    only_zeek = env.bundle.model_copy(deep=True)
+    only_zeek.evidence_items = [i for i in only_zeek.evidence_items if i.type != "suricata_alert"]
+    assert any("suricata_alert" in r for r in env.engine.evaluate(FTP, resign(only_zeek), GOOD))
+
+
+async def test_tampered_evidence_and_llm_opinion_do_not_help(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    tampered = env.bundle.model_copy(deep=True)
+    tampered.alert.signature = "changed after signing"
+    assert env.engine.evaluate(FTP, tampered, GOOD) == ["evidence bundle integrity/HMAC check failed"]
+    few = env.bundle.model_copy(deep=True)
+    summary = next(i for i in few.evidence_items if i.type == "zeek_conn_summary")
+    assert isinstance(summary.data, dict)
+    summary.data["sessions"] = 9  # one below the policy threshold
+    assert any("sessions ge" in r for r in env.engine.evaluate(FTP, resign(few), GOOD))
+
+
+async def test_evidence_swapped_after_approval_is_refused(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.approve()
+    forged = env.bundle.model_copy(deep=True)
+    forged.alert.signature = "forged"
+    env.store.conn.execute("UPDATE action_bundles SET bundle = ?", (forged.model_dump_json(),))
+    result = await env.flow.on_approved(action.action_id)
+    assert result is not None and result.state == ActionState.FAILED and env.victim.calls == []
+
+
+# --- executor and reconciler: TC06, TC07, TC08 ---------------------------------------------------
+
+
+class Killed(BaseException):
+    """Stands for the process dying: nothing after this line runs."""
+
+
+@pytest.mark.parametrize(("when", "expected"), [("before_add", ActionState.FAILED), ("after_add", ActionState.ACTIVE)])
+async def test_tc06_kill_mid_execution_then_restart(tmp_path: Path, when: str, expected: ActionState) -> None:
+    env = await lab(tmp_path)
+    victim = env.victim
+    assert victim is not None
+    action = await env.approve()
+    real_run = victim.run
+
+    async def dying_run(ip: str, args: Any) -> tuple[int, str]:
+        if args[0] == "add":
+            if when == "after_add":
+                await real_run(ip, args)
+            raise Killed
+        return await real_run(ip, args)
+
+    victim.run = dying_run  # type: ignore[method-assign]
+    with pytest.raises(Killed):
+        await env.flow.on_approved(action.action_id)
+    victim.run = real_run  # type: ignore[method-assign]
+    env.boot()  # VM5 restart
+    assert env.get(action).state == ActionState.EXECUTING and env.get(action).expires_at is not None
+    await env.flow.reconcile()
+    assert env.get(action).state == expected
+    assert len(victim.rules()) == (1 if expected == ActionState.ACTIVE else 0)
+    if expected == ActionState.ACTIVE:  # the schedule survived the restart
+        env.clock.now += timedelta(minutes=31)
+        env.boot()
+        await env.flow.reconcile()
+        assert env.get(action).state == ActionState.ROLLED_BACK and victim.rules() == []
+
+
+async def test_lost_connection_after_add_is_resolved_by_asking_the_victim(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.approve()
+    env.victim.drop_reply_for = {"add"}
+    result = await env.flow.on_approved(action.action_id)
+    assert result is not None and result.state == ActionState.EXECUTING
+    env.victim.drop_reply_for = set()
+    await env.flow.reconcile()
+    assert env.get(action).state == ActionState.ACTIVE and len(env.victim.rules()) == 1
+
+
+@pytest.mark.parametrize("mode", ["remove_fails", "unreachable"])
+async def test_tc07_failed_rollback_ends_in_needs_review(tmp_path: Path, mode: str) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.activate()
+    if mode == "remove_fails":
+        env.victim.fail_verbs = {"remove"}
+    else:
+        env.victim.unreachable = True
+    env.clock.now += timedelta(minutes=31)
+    for _ in range(40):
+        await env.flow.reconcile()
+        env.clock.now += timedelta(minutes=20)  # past any back-off
+        if env.get(action).state != ActionState.ACTIVE:
+            break
+    final = env.get(action)
+    assert final.state == ActionState.NEEDS_REVIEW
+    assert final.rollback_attempts == env.settings.rollback_max_attempts
+    assert len(env.victim.rules()) == 1  # still recorded and still there: a human must act
+    assert "needs_review" in next(m for m in env.tg.messages.values() if m.buttons).text
+
+
+async def test_rollback_backoff_is_respected(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.activate()
+    env.victim.fail_verbs = {"remove"}
+    env.clock.now += timedelta(minutes=31)
+    await env.flow.reconcile()
+    await env.flow.reconcile()  # immediately again: too early to retry
+    assert env.get(action).rollback_attempts == 1
+    env.victim.fail_verbs = set()
+    env.clock.now += timedelta(seconds=31)
+    await env.flow.reconcile()
+    assert env.get(action).state == ActionState.ROLLED_BACK
+
+
+async def test_remove_reply_lost_still_ends_rolled_back(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.activate()
+    env.victim.drop_reply_for = {"remove"}
+    env.clock.now += timedelta(minutes=31)
+    await env.flow.reconcile()
+    env.victim.drop_reply_for = set()
+    env.clock.now += timedelta(minutes=5)
+    await env.flow.reconcile()
+    assert env.get(action).state == ActionState.ROLLED_BACK
+
+
+@pytest.mark.parametrize("change", ["deleted", "duplicated"])
+async def test_tc08_manual_rule_change_is_detected_not_repaired(tmp_path: Path, change: str) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.activate()
+    [rule] = env.victim.rules()
+    env.victim.state.write_text("" if change == "deleted" else f"{rule}\n{rule}\n", encoding="utf-8")
+    calls = len(env.victim.calls)
+    await env.flow.reconcile()
+    assert env.get(action).state == ActionState.NEEDS_REVIEW
+    assert [c[0] for c in env.victim.calls[calls:]] == ["check"]  # no add, no remove
+
+
+async def test_duplicate_delivery_applies_once(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.activate()
+    await env.flow.on_approved(action.action_id)
+    assert [c[0] for c in env.victim.calls].count("add") == 1 and len(env.victim.rules()) == 1
+
+
+async def test_stale_approval_is_not_executed_after_downtime(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.approve()
+    env.clock.now += timedelta(hours=2)
+    env.boot()
+    await env.flow.reconcile()
+    await env.flow.process_approved()
+    assert env.get(action).state == ActionState.EXPIRED and env.victim.calls == []
+
+
+async def test_real_action_is_not_marked_removed_by_a_dry_run_process(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.activate()
+    env.victim = None
+    env.boot()  # restarted without the live flag
+    env.clock.now += timedelta(minutes=31)
+    await env.flow.reconcile()
+    assert env.get(action).state == ActionState.NEEDS_REVIEW
+
+
+# --- wrapper script on the fake VIC --------------------------------------------------------------
+
+AID = "ACT-20261201-0badc0de"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["add", AID, "10.10.1.30"], ["add", AID, "10.10.1.20"], ["add", AID, "192.168.94.133"],
+        ["add", AID, "10.10.10.20"], ["add", AID, "10.10.10.30"], ["add", AID, "10.10.10.1"],
+        ["add", AID, "10.10.10.0"], ["add", AID, "10.10.10.255"], ["add", AID, "10.10.10.0/24"],
+        ["add", AID, "10.10.10.010"], ["add", AID, "10.10.10.10 -j ACCEPT"], ["add", AID, "10.10.10.10;id"],
+        ["add", "ACT-x", "10.10.10.10"], ["add", f"{AID};id", "10.10.10.10"], ["flush", AID, "10.10.10.10"],
+        ["-F", AID, "10.10.10.10"], ["add", AID], ["add", AID, "10.10.10.10", "extra"], ["list", "x"], [],
+    ],
+)
+def test_wrapper_rejects_bad_arguments(tmp_path: Path, args: list[str]) -> None:
+    victim = FakeVictim(tmp_path)
+    assert victim.sh(*args)[0] == 2 and victim.rules() == []
+
+
+def test_wrapper_refuses_unconfigured_or_management_interface(tmp_path: Path) -> None:
+    for name, kwargs in (("a", {"iface": "CHANGE_ME"}), ("b", {"addr": "10.10.1.20"}), ("c", {"iface": "lo"})):
+        victim = FakeVictim(tmp_path / name, **kwargs)
+        assert victim.sh("add", AID, "10.10.10.10")[0] == 2 and victim.rules() == []
+
+
+def test_wrapper_only_touches_its_own_rule(tmp_path: Path) -> None:
+    victim = FakeVictim(tmp_path)
+    victim.state.write_text("INPUT -p tcp --dport 22 -j ACCEPT\n", encoding="utf-8")
+    assert victim.sh("check", AID, "10.10.10.10")[0] == 3
+    assert victim.sh("add", AID, "10.10.10.10")[0] == 0
+    assert victim.sh("add", AID, "10.10.10.10")[0] == 0 and len(victim.rules()) == 2  # idempotent
+    assert victim.sh("add", AID, "10.10.10.11")[0] == 4  # same tag, other address
+    assert victim.sh("list") == (0, f"SOAR-{AID}\n")
+    assert victim.sh("remove", AID, "10.10.10.11")[0] == 4 and len(victim.rules()) == 2
+    assert victim.sh("remove", AID, "10.10.10.10")[0] == 0
+    assert victim.rules() == ["INPUT -p tcp --dport 22 -j ACCEPT"]
+    assert victim.sh("remove", AID, "10.10.10.10")[0] == 3
+
+
+def test_wrapper_never_reports_absent_when_iptables_fails(tmp_path: Path) -> None:
+    victim = FakeVictim(tmp_path)
+    Path(f"{victim.state}.broken").touch()
+    for verb in ("check", "add", "remove"):
+        assert victim.sh(verb, AID, "10.10.10.10")[0] == 1
+    assert victim.sh("list")[0] == 1
+
+
+# --- SSH transport and call graph ----------------------------------------------------------------
+
+
+async def test_ssh_shell_sends_only_the_wrapper_with_strict_host_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = await lab(tmp_path, live=False)
+    key, hosts = tmp_path / "soar_exec", tmp_path / "known_hosts"
+    key.write_text("fake", encoding="utf-8")
+    hosts.write_text("fake", encoding="utf-8")
+    settings = env.settings.model_copy(update={"exec_ssh_key_path": str(key), "exec_known_hosts_path": str(hosts)})
+    seen: dict[str, Any] = {}
+
+    class Conn:
+        async def __aenter__(self) -> Conn:
+            return self
+
+        async def __aexit__(self, *exc: object) -> None:
+            return None
+
+        async def run(self, command: str, check: bool) -> Any:
+            seen["command"] = command
+            return type("R", (), {"exit_status": 3, "stdout": ""})()
+
+    def connect_ok(host: str, **kwargs: Any) -> Conn:
+        seen.update(kwargs, host=host)
+        return Conn()
+
+    monkeypatch.setattr(asyncssh, "connect", connect_ok)
+    assert await SshVictimShell(settings).run("10.10.1.20", ["check", AID, "10.10.10.10"]) == (3, "")
+    assert seen["command"] == f"sudo -n /usr/local/sbin/soar_contain.sh check {AID} 10.10.10.10"
+    assert seen["username"] == "soar-exec" and seen["known_hosts"] == str(hosts) and seen["host"] == "10.10.1.20"
+
+    def connect_fail(host: str, **kwargs: Any) -> Conn:
+        raise OSError("no route")
+
+    monkeypatch.setattr(asyncssh, "connect", connect_fail)
+    with pytest.raises(VictimUnreachable):
+        await SshVictimShell(settings).run("10.10.1.20", ["check", AID, "10.10.10.10"])
+
+
+def test_only_the_policy_engine_mints_approvals_and_ai_never_reaches_the_executor() -> None:
+    for path in Path("soar").rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        if path != Path("soar/response/policy.py"):
+            calls = [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Call)]
+            assert not [c for c in calls if getattr(c.func, "id", "") == "ApprovedAction"], path
+        if path.parts[1] in ("ai", "rag", "integration", "telegram"):
+            assert "soar.response.executor" not in source and "soar.response.policy" not in source, path
+
+
