@@ -1,0 +1,35 @@
+[Unit]
+Description=AI-SOAR service (executor is DRY-RUN unless the operator enables it)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=soar
+Group=soar
+WorkingDirectory=/opt/soar/app
+EnvironmentFile=/etc/soar/secrets.env
+# Applied last, so the live-execution flag can never arrive from the secrets file.
+UnsetEnvironment=SOAR_EXECUTOR_LIVE
+Environment=PYTHONUNBUFFERED=1
+Environment=SOAR_HMAC_KEY_FILE=/var/lib/soar/app/hmac.key
+Environment=SOAR_CHECKPOINT_DB=/var/lib/soar/app/soar.db
+Environment=SOAR_ACTIONS_DB=/var/lib/soar/app/actions.db
+Environment=SOAR_AUDIT_PATH=/var/log/soar/audit.jsonl
+Environment=SOAR_DLQ_PATH=/var/log/soar/dlq.jsonl
+Environment=SOAR_SSH_KNOWN_HOSTS_PATH=/opt/soar/.ssh/known_hosts
+# The Evidence Bundle signing key is created once and never overwritten.
+ExecStartPre=/bin/sh -c 'umask 077; mkdir -p /var/lib/soar/app; test -s /var/lib/soar/app/hmac.key || { head -c 32 /dev/urandom | base64 > /var/lib/soar/app/hmac.key.new && mv /var/lib/soar/app/hmac.key.new /var/lib/soar/app/hmac.key; }'
+ExecStart=/opt/soar/app/.venv/bin/python -m soar.app --config config/settings.yaml
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/soar /var/log/soar
+
+[Install]
+WantedBy=multi-user.target
