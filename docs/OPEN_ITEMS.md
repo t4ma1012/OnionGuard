@@ -39,5 +39,5 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | Groq gói free: 8000 token/phút; một bundle thật dùng 7079 | `config/settings.yaml` | đếm `triage_fallback` khi có hai đợt tấn công sát nhau | Một đợt thật đạt (2026-12-04); hai đợt sát nhau chưa thử |
 | Groq trả HTTP 400 `json_validate_failed` thì không có lượt sửa, dùng luôn luật dự phòng (1/7 lần đo) | `soar/ai/llm/openai_compat.py` | đếm trong audit; nhiều thì đưa `failed_generation` vào lượt sửa của validator | Chưa làm |
 | Nhiều dòng "cùng nguồn" nối vào một tin duyệt: `progress()` giữ phần cuối nên có thể cắt mất đầu tin (tên rule, IP) | `soar/telegram/bot.py` | tấn công kéo dài, xem tin trên Telegram | Chưa làm |
-| Kho RAG chứa kết quả mong đợi của UC01–UC07 (rò rỉ đáp án) | `config/rag_sources.yaml` | xem đoạn được trích trong tin "Phân tích AI" | Chờ CAU_HOI 35 |
+| Kho RAG chứa kết quả mong đợi của UC01–UC07 (rò rỉ đáp án) | `config/rag_sources.yaml` | — | **ĐÃ SỬA** 2026-12-04 (D43); chờ đo lại bước B với kho mới |
 | `mitre_downgraded` xuất hiện ở lần chạy thật và các lần đo Groq: nghi prompt chưa nói rõ `basis` phải chứa `item_id` | `soar/ai/prompt.py` | sửa prompt rồi đo lại | Chưa làm |

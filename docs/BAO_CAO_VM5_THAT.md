@@ -277,6 +277,10 @@ Giờ dưới đây là UTC (giờ VN = UTC+7). Nguồn: `/var/log/soar/audit.js
 
 ## Đợt 8 — 2026-12-04, đợt tấn công thật đầu tiên với Groq (DRY-RUN)
 
+> **⚠️ KHÔNG dùng số liệu của đợt này làm bằng chứng AI phân tích đúng.** Kho RAG lúc đó còn chứa đoạn
+> ghi sẵn "Kết quả AI: label=brute-force-ftp, đề xuất propose_contain_ip..." của UC02 (xem mục dưới).
+> AI đã trích đúng đoạn đó. Đã sửa (D43, mục dưới); **đợt đo sau khi sửa (Đợt 9) mới dùng được cho báo cáo.**
+
 Người dùng chạy `user_fix_egress.sh` (03:01:19), khởi động lại dịch vụ (03:01:24) và chạy bước B. Giờ VN. Nguồn: audit, `actions.db`, journal, `/var/lib/vm5-egress` trên VM5.
 
 | Giờ | Việc |
@@ -294,4 +298,13 @@ Người dùng chạy `user_fix_egress.sh` (03:01:19), khởi động lại dị
 - Chưa thử: "Thêm ngữ cảnh" (bản mới), "Từ chối", chặn thật trên VIC.
 
 ### Phát hiện: kho tài liệu RAG chứa đáp án
-AI trích `docs/spec/02_SECURITY_ONION_AI_SOAR_2.md` dòng 1043-1049. Dòng 1045 là **kết quả mong đợi** của UC02: `label=brute-force-ftp`, đề xuất `propose_contain_ip` kèm IP. `config/rag_sources.yaml` đưa các mục UC01–UC07 của spec vào kho. Vì vậy nhãn và đề xuất của AI ở các UC này **không dùng được làm bằng chứng AI phân tích đúng** (rò rỉ đáp án). Policy và bước duyệt không phụ thuộc RAG. Chờ quyết: CAU_HOI 35.
+AI trích `docs/spec/02_SECURITY_ONION_AI_SOAR_2.md` dòng 1043-1049. Dòng 1045 là **kết quả mong đợi** của UC02: `label=brute-force-ftp`, đề xuất `propose_contain_ip` kèm IP. `config/rag_sources.yaml` đưa các mục UC01–UC07 của spec vào kho. Vì vậy nhãn và đề xuất của AI ở các UC này **không dùng được làm bằng chứng AI phân tích đúng** (rò rỉ đáp án). Policy và bước duyệt không phụ thuộc RAG.
+
+### Đã sửa (D43)
+Bỏ UC01–UC07 khỏi `config/rag_sources.yaml`; thay bằng `docs/kb/attack_indicators.md` (chỉ dấu hiệu quan
+sát được, cách kiểm tra, mã MITRE kèm nguồn công khai — không ghi `label`, `verdict`, hành động đề xuất
+hay độ tin cậy). Thêm `_LEAK_RE` trong `soar/rag/store.py`: mọi đoạn nạp vào KB bị quét các từ khóa đó,
+nạp bị từ chối (lỗi rõ, nêu đúng file/dòng) nếu khớp — để sau này ai thêm tài liệu RAG mới mà lặp lỗi này
+cũng bị chặn ngay, không phải tự nhớ. `docs/RAG_EVAL.md` đo lại: Precision@3 0.96 (trước 1.00, vì câu hỏi
+đổi theo tài liệu mới), 2/2 truy vấn ngoài phạm vi trả rỗng đúng (trước 1/2). 473 test đạt, ruff/mypy
+sạch. **Chưa chạy lại bước B** với kho mới — đợt đo đó (Đợt 9) mới có giá trị làm bằng chứng cho báo cáo.

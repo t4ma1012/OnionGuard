@@ -1,20 +1,24 @@
 # Phase 4 RAG: CHỈ tài liệu nội bộ trong repo (allowlist). Không tải gì từ ngoài.
 # labels: nhãn tấn công được phép truy hồi đoạn đó; "general" luôn được phép.
+# KHÔNG đưa vào đây tài liệu nào viết sẵn label/verdict/hành động đề xuất cho một alert — xem
+# docs/kb/attack_indicators.md và soar/rag/store.py (_LEAK_RE) kiểm việc này tự động.
 max_chunk_chars: 1200
 overlap_chars: 150
 top_k: 3
 # shortcut: ngưỡng chọn trên chính bộ truy vấn mẫu nhỏ, chỉnh lại khi KB hoặc bộ truy vấn lớn hơn.
 min_score: 0.08
 sources:
+  - path: docs/kb/attack_indicators.md
+    sections:
+      - {heading: "KB-RECON ", labels: [recon]}
+      - {heading: "KB-FTP-BRUTE ", labels: [brute-force-ftp]}
+      - {heading: "KB-FTP-ABUSE ", labels: [ftp-abuse]}
+      - {heading: "KB-SQLI ", labels: [sqli]}
+      - {heading: "KB-DOS ", labels: [dos]}
+      - {heading: "KB-EXFIL ", labels: [exfil]}
+      - {heading: "KB-C2 ", labels: [c2]}
   - path: docs/spec/02_SECURITY_ONION_AI_SOAR_2.md
     sections:
-      - {heading: "UC01 ", labels: [recon]}
-      - {heading: "UC02 ", labels: [brute-force-ftp]}
-      - {heading: "UC03 ", labels: [ftp-abuse]}
-      - {heading: "UC04 ", labels: [sqli]}
-      - {heading: "UC05 ", labels: [dos]}
-      - {heading: "UC06 ", labels: [exfil]}
-      - {heading: "UC07 ", labels: [c2]}
       - {heading: "4.10. ", labels: [general]}
       - {heading: "8.3. ", labels: [general]}
       - {heading: "10.1b. ", labels: [brute-force-ftp, dos]}

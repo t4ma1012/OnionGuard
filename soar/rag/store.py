@@ -26,6 +26,10 @@ _ALLOWED_TOP_DIR = "docs"
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 _TOKEN_RE = re.compile(r"\w+")
 _DOC_ID_RE = re.compile(r"^kb:(?P<path>[^#]+)#L(?P<start>\d+)-L(?P<end>\d+)$")
+# A RAG document must never pre-write what the AI should conclude about an alert (label, verdict,
+# recommended action, confidence): the LLM would then just be repeating the answer, not analyzing
+# evidence. Checked on every chunk actually loaded into the KB, so a new document trips it too.
+_LEAK_RE = re.compile(r"label\s*=|verdict|propose_contain|recommended_action|confidence\s*=", re.IGNORECASE)
 
 
 class SectionSpec(StrictModel):
@@ -193,6 +197,12 @@ def load_knowledge_base(config_path: str | Path = "config/rag_sources.yaml", roo
                 text = "\n".join(lines[a:b])
                 if not text.strip():
                     continue
+                leak = _LEAK_RE.search(f"{title}\n{text}")
+                if leak is not None:
+                    raise ValueError(
+                        f"RAG content looks like a pre-written AI verdict (matches {leak.group(0)!r}) "
+                        f"in {source.path}#L{a + 1}-L{b}: never put label/verdict/recommended action in RAG docs"
+                    )
                 chunks.append(
                     Chunk(
                         doc_id=f"kb:{source.path}#L{a + 1}-L{b}",

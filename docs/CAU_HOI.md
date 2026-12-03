@@ -34,4 +34,4 @@
 32. ~~Gộp cảnh báo trùng?~~ Đã trả lời: gộp (D36).
 33. ~~Sửa `vm5-egress.sh`?~~ Đã trả lời: bạn đã chạy `user_fix_egress.sh` 2026-12-04 03:01.
 34. **Codex bị đăng xuất** (`token_revoked`, 2026-12-04 02:50) nên đợt này chưa được Codex review. Đề xuất: bạn gõ `! codex login` rồi bảo Claude chạy lại review. Mặc định: tạm chỉ có Gemini review.
-35. **Kho RAG đang chứa đáp án** (mục UC của spec, gồm dòng "Kết quả AI: label=…, đề xuất…"). Đề xuất: bỏ các mục UC01–UC07 khỏi `config/rag_sources.yaml`, thay bằng ghi chú xử lý ngắn theo từng loại tấn công (dấu hiệu, cách kiểm tra, mã MITRE kèm link nguồn đã mở), không ghi kết luận mong đợi; rồi chạy lại bước B. Mặc định: chưa sửa.
+35. ~~Kho RAG chứa đáp án~~ Đã sửa 2026-12-04 (D43): bỏ UC01–07, thay bằng `docs/kb/attack_indicators.md`, có kiểm tra tự động. (Câu cũ:) **Kho RAG đang chứa đáp án** (mục UC của spec, gồm dòng "Kết quả AI: label=…, đề xuất…"). Đề xuất: bỏ các mục UC01–UC07 khỏi `config/rag_sources.yaml`, thay bằng ghi chú xử lý ngắn theo từng loại tấn công (dấu hiệu, cách kiểm tra, mã MITRE kèm link nguồn đã mở), không ghi kết luận mong đợi; rồi chạy lại bước B. Mặc định: chưa sửa.
