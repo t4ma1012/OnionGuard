@@ -2,8 +2,12 @@
 # Wrapper chạy TRÊN VIC (cài tại /usr/local/sbin/soar_contain.sh, root:root 0755), là lệnh DUY NHẤT
 # user soar-exec được sudo. Chỉ ngăn chặn tại endpoint: DROP inbound từ một IP lab trên card mạng lab.
 #
-#   soar_contain.sh add|remove|check <ACT-YYYYMMDD-xxxxxxxx> <ip>
+#   soar_contain.sh add <ACT-YYYYMMDD-xxxxxxxx> <ip> <số phút 1..120>
+#   soar_contain.sh remove|check <ACT-YYYYMMDD-xxxxxxxx> <ip>
 #   soar_contain.sh list
+#
+# Mỗi rule có hạn NGAY TRÊN VIC: trước khi thêm rule, một systemd timer tạm (soar-ttl-<action_id>) được hẹn
+# gỡ nó sau <số phút> + 2, kể cả khi VM5 đã chết. Không hẹn được thì KHÔNG thêm rule.
 #
 # Mã thoát: 0 ok/rule đúng · 3 không có rule · 4 rule bị sửa/không khớp · 2 tham số bị từ chối · 1 lỗi khác
 set -euo pipefail
@@ -14,6 +18,11 @@ LAB_IFACE="CHANGE_ME"                                # TODO(CONFIRM): tên card 
 PROTECTED="10.10.10.1 10.10.10.20 10.10.10.30"       # host VMnet10, VIC, MS2
 IPTABLES="/usr/sbin/iptables"
 IP_CMD="ip"
+SYSTEMD_RUN="/usr/bin/systemd-run"
+SYSTEMCTL="/usr/bin/systemctl"
+SELF="/usr/local/sbin/soar_contain.sh"
+MAX_TTL_MIN=120
+TTL_GRACE_MIN=2                                      # bình thường VM5 gỡ trước; VIC chỉ là lưới an toàn
 
 die() { echo "soar_contain: $2" >&2; exit "$1"; }
 
@@ -37,8 +46,14 @@ if [[ "$verb" == "list" ]]; then
   exit 0
 fi
 
-[[ $# -eq 3 ]] || die 2 "dung: add|remove|check <action_id> <ip>"
 [[ "$verb" == "add" || "$verb" == "remove" || "$verb" == "check" ]] || die 2 "lenh khong ho tro"
+if [[ "$verb" == "add" ]]; then
+  [[ $# -eq 4 ]] || die 2 "dung: add <action_id> <ip> <so phut>"
+  ttl="$4"
+  [[ "$ttl" =~ ^[1-9][0-9]{0,2}$ && "$ttl" -le "$MAX_TTL_MIN" ]] || die 2 "han phai la 1..$MAX_TTL_MIN phut"
+else
+  [[ $# -eq 3 ]] || die 2 "dung: remove|check <action_id> <ip>"
+fi
 action_id="$2"
 ip="$3"
 [[ "$action_id" =~ ^ACT-[0-9]{8}-[0-9a-f]{8}$ ]] || die 2 "action_id khong hop le"
@@ -65,6 +80,17 @@ rule_status() {
   [[ "$rc" == 0 ]] || return 1 # lỗi tạm thời: không được kết luận rule đã bị sửa
 }
 
+timer="soar-ttl-$action_id"
+cancel_ttl() {
+  "$SYSTEMCTL" stop "$timer.timer" >/dev/null 2>&1 || true
+  "$SYSTEMCTL" reset-failed "$timer.timer" "$timer.service" >/dev/null 2>&1 || true
+}
+schedule_ttl() { # gỡ lỗi thì cứ 1 phút thử lại; "remove" thành công (hoặc rule đã mất) tự hủy timer
+  cancel_ttl
+  "$SYSTEMD_RUN" --quiet --unit="$timer" --on-active="$((ttl + TTL_GRACE_MIN))min" --on-unit-inactive=1min \
+    --timer-property=AccuracySec=1s "$SELF" remove "$action_id" "$ip"
+}
+
 status=0
 rule_status || status=$?
 [[ "$status" == 0 || "$status" == 3 || "$status" == 4 ]] || die 1 "khong xac dinh duoc trang thai rule"
@@ -75,16 +101,18 @@ case "$verb" in
     ;;
   add)
     [[ "$status" != 4 ]] || die 4 "da co rule mang $tag nhung khac noi dung"
-    [[ "$status" == 3 ]] || exit 0 # đã có đúng rule này: không thêm lần hai
-    "$IPTABLES" -w -I "${rule[@]}" || die 1 "them rule that bai"
+    [[ "$status" == 3 ]] || exit 0 # đã có đúng rule này: không thêm lần hai, không gia hạn
+    schedule_ttl || die 1 "khong hen duoc gio go tren VIC: KHONG them rule"
+    "$IPTABLES" -w -I "${rule[@]}" || { cancel_ttl; die 1 "them rule that bai"; }
     rule_status || die 1 "da them nhung khong xac minh duoc rule"
     ;;
   remove)
-    [[ "$status" != 3 ]] || exit 3
+    [[ "$status" != 3 ]] || { cancel_ttl; exit 3; }
     [[ "$status" == 0 ]] || die 4 "rule $tag da bi sua, khong tu go"
     "$IPTABLES" -w -D "${rule[@]}" || die 1 "go rule that bai" # chỉ đúng rule này, không bao giờ -F
     status=0
     rule_status || status=$?
     [[ "$status" == 3 ]] || die 1 "rule $tag van con sau khi go"
+    cancel_ttl
     ;;
 esac

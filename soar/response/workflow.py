@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from soar.ai.triage import TriageOutcome
 from soar.common.models import ActionState, EvidenceBundle
-from soar.response.executor import Executor
+from soar.response.executor import APPLIED_UNCONFIRMED, CHECKED_ABSENT, UNKNOWN, Executor
 from soar.response.policy import ContainRequest, PolicyEngine
 from soar.response.reconciler import Reconciler
 from soar.response.state_store import StoredAction
@@ -131,8 +131,8 @@ class ResponseWorkflow:
         """Report any state change that was committed but not yet announced (e.g. power cut in between)."""
         rows = self.store.conn.execute(
             "SELECT a.action_id FROM actions a LEFT JOIN action_reports r ON r.action_id = a.action_id "
-            "WHERE a.state != ? AND (r.state IS NULL OR r.state != a.state)",
-            (ActionState.PENDING.value,),
+            "WHERE a.state != ? AND (r.state IS NULL OR r.state != a.state OR a.state = ?)",
+            (ActionState.PENDING.value, ActionState.EXECUTING.value),
         ).fetchall()
         await self._report([str(r[0]) for r in rows])
 
@@ -145,16 +145,35 @@ class ResponseWorkflow:
             until = f" → {a.expires_at:%H:%M:%S} UTC" if a.expires_at and a.state == ActionState.ACTIVE else ""
             error = f" ({a.last_error[:200]})" if a.last_error else ""
             await self.bot.progress(action_id, f"⚙️ {mode}state={a.state.value}{until}{error}")
-            if a.state == ActionState.FAILED:
-                await self.bot.notice(
-                    f"failed:{action_id}",
-                    f"⚠️ {action_id}: THẤT BẠI, IP {a.block_src_ip} CHƯA bị chặn trên {a.target_host_id}. "
-                    f"Muốn chặn cần một yêu cầu mới.{error}",
-                )
-            if a.state == ActionState.NEEDS_REVIEW:
-                await self.bot.notice(
-                    f"review:{action_id}",
-                    f"🆘 {action_id}: needs_review, cần người xử lý. "
-                    f"Máy {a.target_host_id}, IP {a.block_src_ip}.{error}",
-                )
+            alarm = _alarm(a, error)
+            if alarm is not None:
+                await self.bot.notice(*alarm)
             self.store.conn.execute("INSERT OR REPLACE INTO action_reports VALUES (?, ?)", (action_id, a.state.value))
+
+
+def _alarm(a: StoredAction, error: str) -> tuple[str, str] | None:
+    """``(key, text)`` of a message that must ring the phone. "Not blocked" is only said after asking."""
+    last, ip, host = a.last_error or "", a.block_src_ip, a.target_host_id
+    if a.state == ActionState.FAILED:
+        what = (
+            f"Đã hỏi VIC: IP {ip} hiện CHƯA bị chặn trên {host}."
+            if last.startswith(CHECKED_ABSENT)
+            else f"Không lệnh chặn nào được gửi tới VIC cho yêu cầu này (không kiểm tra VIC): IP {ip}, máy {host}."
+        )
+        return f"failed:{a.action_id}", f"⚠️ {a.action_id}: THẤT BẠI. {what} Muốn chặn cần một yêu cầu mới.{error}"
+    if a.state == ActionState.EXECUTING and last.startswith(UNKNOWN):
+        return (
+            f"unknown:{a.action_id}",
+            f"❓ {a.action_id}: KHÔNG XÁC ĐỊNH IP {ip} có đang bị chặn trên {host} hay không "
+            f"(chưa hỏi được VIC, sẽ hỏi lại).{error}",
+        )
+    if a.state == ActionState.NEEDS_REVIEW and last == APPLIED_UNCONFIRMED:
+        until = f" Rule được gỡ khi hết hạn {a.expires_at:%H:%M:%S} UTC." if a.expires_at else ""
+        return (
+            f"applied:{a.action_id}",
+            f"🆘 {a.action_id}: IP {ip} ĐÃ bị chặn trên {host}, cần xác nhận "
+            f"(việc thực thi bị ngắt giữa chừng).{until}",
+        )
+    if a.state == ActionState.NEEDS_REVIEW:
+        return f"review:{a.action_id}", f"🆘 {a.action_id}: needs_review, cần người xử lý. Máy {host}, IP {ip}.{error}"
+    return None

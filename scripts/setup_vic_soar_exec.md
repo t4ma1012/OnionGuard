@@ -26,6 +26,14 @@ sudo passwd -l soar-exec          # khóa đăng nhập bằng mật khẩu, ch�
 
 ## 3. Cài script (copy `scripts/soar_contain.sh` sang VIC rồi chạy trên VIC)
 
+VIC phải dùng systemd: mỗi rule được hẹn giờ gỡ **ngay trên VIC** bằng một timer tạm. Kiểm tra trước:
+
+```bash
+test -x /usr/bin/systemd-run -a -x /usr/bin/systemctl && systemctl is-system-running   # running (hoặc degraded)
+```
+
+Không có thì `add` luôn thất bại (cố ý: không hẹn được giờ gỡ thì không chặn).
+
 ```bash
 IFACE=ens34                       # thay bằng tên ở bước 1
 sed "s/^LAB_IFACE=\"CHANGE_ME\"/LAB_IFACE=\"$IFACE\"/" soar_contain.sh > /tmp/soar_contain.sh
@@ -49,7 +57,8 @@ sudo -l -U soar-exec                               # chỉ được thấy đún
 ```
 
 Tham số của script không bị giới hạn ở sudoers; chính script kiểm tra chúng (chỉ `add|remove|check|list`,
-IP `10.10.10.1-254` trừ `.1`, `.20`, `.30`).
+IP `10.10.10.1-254` trừ `.1`, `.20`, `.30`; `add` bắt buộc có hạn 1–120 phút). `soar-exec` không gọi được
+`systemd-run` trực tiếp: chỉ script (chạy bằng root) gọi nó.
 
 ## 5. Gắn public key của VM5 (trên VIC)
 
@@ -98,13 +107,29 @@ run() { sudo -u soar ssh -i /etc/soar/keys/soar_exec -o IdentitiesOnly=yes -o St
 ID=ACT-20261203-00000001
 run list                          # rỗng, rc=0
 run check  $ID 10.10.10.250       # rc=3 (chưa có)
-run add    $ID 10.10.10.250       # rc=0
+run add    $ID 10.10.10.250 30    # rc=0   (hạn 30 phút; VIC tự gỡ sau 32 phút)
 run check  $ID 10.10.10.250       # rc=0
-run remove $ID 10.10.10.250       # rc=0
+run remove $ID 10.10.10.250       # rc=0   (hủy luôn timer)
 run check  $ID 10.10.10.250       # rc=3
 # các lệnh sau PHẢI bị từ chối (rc=2):
-run add $ID 10.10.1.30
-run add $ID 10.10.10.20
+run add $ID 10.10.1.30 30
+run add $ID 10.10.10.20 30
+run add $ID 10.10.10.250          # thiếu hạn
+run add $ID 10.10.10.250 121      # quá 120 phút
+```
+
+**Bắt buộc thử việc tự gỡ** (đây là lưới an toàn khi VM5 chết):
+
+```bash
+ID=ACT-20261203-00000002
+run add $ID 10.10.10.250 1        # rc=0
+# trên VIC: phải thấy một timer
+systemctl list-timers --all 'soar-ttl-*'
+# KHÔNG gỡ. Đợi 4 phút (1 phút hạn + 2 phút dự phòng + dư), rồi từ VM5:
+run check  $ID 10.10.10.250       # rc=3
+# trên VIC: không còn timer, và xem nhật ký lần gỡ
+systemctl list-timers --all 'soar-ttl-*'
+journalctl -u 'soar-ttl-*' -n 20 --no-pager
 ```
 
 Kiểm tra quyền tối thiểu (phải bị từ chối):
@@ -120,6 +145,9 @@ và SSH quản trị VM5 → VIC vẫn vào được.
 ## 8. Gỡ hoàn toàn (trên VIC)
 
 ```bash
+# 0) dừng mọi timer hạn dùng của SOAR
+sudo systemctl stop 'soar-ttl-*.timer' 2>/dev/null; sudo systemctl reset-failed 'soar-ttl-*' 2>/dev/null
+systemctl list-timers --all 'soar-ttl-*'            # 0 timer
 # 1) gỡ mọi rule do SOAR tạo (chỉ rule có tag SOAR-ACT-, KHÔNG dùng iptables -F)
 sudo iptables -S INPUT | grep 'SOAR-ACT-' | sed 's/^-A /-D /' | while read -r line; do
   echo "$line" | xargs sudo iptables -w
@@ -130,13 +158,26 @@ sudo rm -f /etc/sudoers.d/soar-exec /usr/local/sbin/soar_contain.sh
 sudo userdel -r soar-exec
 ```
 
+## Hạn dùng ngay trên VIC
+
+- `add ... <phút>` hẹn timer `soar-ttl-<action_id>` **trước** khi thêm rule, nổ sau `<phút> + 2`.
+- Bình thường VM5 gỡ rule đúng hạn và hủy timer. Nếu VM5 chết hoặc mất mạng, VIC tự gỡ.
+- Gỡ lỗi (ví dụ card lab đổi địa chỉ) thì timer thử lại mỗi phút. Rule bị sửa tay (`rc=4`) thì không tự gỡ.
+- Gọi `add` lần nữa cho rule đang có **không** gia hạn.
+
+Gỡ tay một rule và timer của nó (trên VIC):
+
+```bash
+sudo /usr/local/sbin/soar_contain.sh remove <action_id> <ip>
+```
+
 ## Giới hạn cần biết
 
 - Ai có private key của `soar-exec` gọi thẳng được script (không qua policy hay người duyệt). Giữ key chỉ cho user `soar`.
 - Danh sách bảo vệ trong script là bản chép tĩnh: đổi `protected_assets` trên VM5 thì sửa và cài lại script.
-- Rule iptables **không** được lưu qua khi VIC khởi động lại; ngược lại, nếu VM5 tắt thì rule **không tự hết hạn**
-  trên VIC (việc gỡ do reconciler trên VM5 làm). Gỡ tay bằng mục 8 bước 1.
+- Timer tạm và rule iptables đều **mất khi VIC khởi động lại** (rule biến mất theo). Nếu bạn có cài thứ lưu iptables
+  qua khởi động (`iptables-persistent`...), rule SOAR có thể được nạp lại mà **không có timer**: đừng lưu chúng.
 - Nếu VIC dùng `ufw`/`nftables` riêng, kiểm tra rule SOAR không bị ghi đè.
-- Bật chế độ thật trên VM5 cần biến môi trường `SOAR_EXECUTOR_LIVE=1` do **bạn** đặt. Hiện **chưa có chương trình
-  chạy liên tục** nối bot + executor + reconciler (Phase 8), nên đặt cờ lúc này chưa làm gì cả.
-- Chưa chạy thử trên VIC thật và chưa qua `shellcheck` (máy dev không có).
+- Bật chế độ thật trên VM5 cần `SOAR_EXECUTOR_LIVE=1` do **bạn** đặt (`install_soar_app.md` mục 5).
+- Chưa chạy thử trên VIC thật và chưa qua `shellcheck` (máy dev không có). Cú pháp `systemd-run` và việc thử lại
+  được thử bằng timer user trên WSL.

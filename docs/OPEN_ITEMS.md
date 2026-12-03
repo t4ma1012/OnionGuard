@@ -26,3 +26,5 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | Firewall VM5 cho phép theo IP đã phân giải (`vm5-egress.sh`, timer 10 phút): IP Gemini đổi nhanh có thể làm gọi LLM lỗi chập chờn (khi đó dùng phân tích theo luật) | `/usr/local/sbin/vm5-egress.sh` trên VM5 | theo dõi audit `triage_*`; nếu hay lỗi thì cho timer chạy dày hơn hoặc gộp IP cũ | Chưa quan sát |
 | Unit `soar-app.service` chạy thật, bật live bằng drop-in. Telegram Bot API thật đã xác minh bằng `smoke_live --telegram` | `scripts/soar-app.service` | `docs/CHECKLIST_SANG_MAI.md` bước 5–7 | Unit chưa chạy |
 | Giới hạn: action `needs_review` chặn đề xuất mới cho cùng IP, chưa có lệnh đóng; chưa xoay vòng file audit | `soar/response/state_store.py` | làm sau | Chưa làm |
+| Timer hết hạn trên VIC thật (`systemd-run` do root gọi, tự gỡ khi VM5 chết) | `scripts/soar_contain.sh` | `setup_vic_soar_exec.md` mục 7, bài thử tự gỡ | Chưa xác minh (mới thử cú pháp bằng timer user trên WSL) |
+| Chế độ dọn dẹp chạy dưới systemd trên VM5 khi thiếu file bí mật | `soar/app.py`, `scripts/soar-app.service` | đổi tên tạm file bí mật, restart, xem journal | Chưa xác minh |

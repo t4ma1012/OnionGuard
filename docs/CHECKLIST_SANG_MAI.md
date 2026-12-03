@@ -6,7 +6,11 @@ Dịch vụ `soar-app` **chưa** cài. Executor mặc định DRY-RUN.
 
 ## 1–4. Cài dịch vụ (trên VM5, cần root)
 
-Chụp snapshot VM5 trước. Code đã nằm sẵn trong `/opt/soar/app`, **không** chép lại.
+Chụp snapshot VM5 trước.
+
+**Code trên VM5 đang cũ hơn repo** (chưa có chế độ dọn dẹp, báo cáo sau mất điện, hạn dùng trên VIC).
+Chép bản mới trước: `scripts/install_soar_app.md` **mục 1 và 2** (đã loại `analysts.yaml` khỏi gói chép), rồi chạy
+khối dưới đây.
 
 ```bash
 cd /tmp
@@ -42,7 +46,8 @@ sudo journalctl -u soar-app -n 30 --no-pager
 
 ## 7. Chặn thật (để sau, khi bạn quyết)
 
-1. [ ] Snapshot VIC; làm `scripts/setup_vic_soar_exec.md`, thử bằng IP giả `10.10.10.250`.
+1. [ ] Snapshot VIC; làm `scripts/setup_vic_soar_exec.md`, thử bằng IP giả `10.10.10.250`, **kể cả bài thử tự gỡ
+   sau hạn** ở mục 7.
 2. [ ] `/etc/soar/keys/soar_exec` thuộc `soar` quyền 600; `/etc/soar/known_hosts` có host key của VIC.
 3. [ ] Làm `scripts/install_soar_app.md` **mục 5** (`SOAR_EXECUTOR_LIVE=1` bằng drop-in, không ghi vào file bí mật).
 

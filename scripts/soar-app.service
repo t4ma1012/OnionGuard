@@ -8,7 +8,9 @@ Type=simple
 User=soar
 Group=soar
 WorkingDirectory=/opt/soar/app
-EnvironmentFile=/etc/soar/secrets.env
+# "-": a missing or broken secrets file must not stop the service. It then runs the CLEANUP MODE only
+# (removes expired SOAR-* rules; no triage, no Telegram, nothing can be applied).
+EnvironmentFile=-/etc/soar/secrets.env
 # Applied last, so the live-execution flag can never arrive from the secrets file.
 UnsetEnvironment=SOAR_EXECUTOR_LIVE
 # Nor may it redirect the API key to another endpoint, or swap the approver list or the log source.

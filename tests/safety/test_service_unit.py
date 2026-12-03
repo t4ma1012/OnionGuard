@@ -12,7 +12,7 @@ LINES = [line.strip() for line in UNIT.splitlines() if line.strip() and not line
 
 def test_required_hardening_and_secrets_source() -> None:
     for wanted in (
-        "User=soar", "EnvironmentFile=/etc/soar/secrets.env", "NoNewPrivileges=true", "ProtectSystem=strict",
+        "User=soar", "EnvironmentFile=-/etc/soar/secrets.env", "NoNewPrivileges=true", "ProtectSystem=strict",
         "ProtectHome=true", "PrivateTmp=true", "ReadWritePaths=/var/lib/soar /var/log/soar", "Restart=on-failure",
     ):
         assert wanted in LINES

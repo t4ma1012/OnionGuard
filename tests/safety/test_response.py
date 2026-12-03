@@ -124,7 +124,8 @@ async def test_full_chain_apply_verify_expire_rollback(tmp_path: Path) -> None:
         assert event in log
     thread = next(m for m in env.tg.messages.values() if m.buttons).text
     assert "Policy: PASSED" in thread and "rolled_back" in thread
-    assert all(call[0] in ("add", "remove", "check") and len(call) == 3 for call in env.victim.calls)
+    assert all(call[0] in ("add", "remove", "check") for call in env.victim.calls)
+    assert all(call[3:] == (["30"] if call[0] == "add" else []) for call in env.victim.calls)
 
 
 async def test_default_is_dry_run_and_says_so(tmp_path: Path) -> None:
@@ -272,7 +273,9 @@ class Killed(BaseException):
     """Stands for the process dying: nothing after this line runs."""
 
 
-@pytest.mark.parametrize(("when", "expected"), [("before_add", ActionState.FAILED), ("after_add", ActionState.ACTIVE)])
+@pytest.mark.parametrize(
+    ("when", "expected"), [("before_add", ActionState.FAILED), ("after_add", ActionState.NEEDS_REVIEW)]
+)
 async def test_tc06_kill_mid_execution_then_restart(tmp_path: Path, when: str, expected: ActionState) -> None:
     env = await lab(tmp_path)
     victim = env.victim
@@ -299,8 +302,9 @@ async def test_tc06_kill_mid_execution_then_restart(tmp_path: Path, when: str, e
         env.clock.now += timedelta(seconds=121)
         await env.flow.reconcile()
     assert env.get(action).state == expected
-    assert len(victim.rules()) == (1 if expected == ActionState.ACTIVE else 0)
-    if expected == ActionState.ACTIVE:  # the schedule survived the restart
+    assert len(victim.rules()) == (1 if when == "after_add" else 0)
+    assert [c[0] for c in victim.calls].count("add") == (1 if when == "after_add" else 0)  # never re-applied
+    if when == "after_add":  # the schedule survived the restart: the unconfirmed rule still expires
         env.clock.now += timedelta(minutes=31)
         env.boot()
         await env.flow.reconcile()
@@ -316,7 +320,7 @@ async def test_lost_connection_after_add_is_resolved_by_asking_the_victim(tmp_pa
     assert result is not None and result.state == ActionState.EXECUTING
     env.victim.drop_reply_for = set()
     await env.flow.reconcile()
-    assert env.get(action).state == ActionState.ACTIVE and len(env.victim.rules()) == 1
+    assert env.get(action).state == ActionState.NEEDS_REVIEW and len(env.victim.rules()) == 1
 
 
 @pytest.mark.parametrize("mode", ["remove_fails", "unreachable"])
@@ -499,7 +503,7 @@ async def test_one_failed_remove_counts_once(tmp_path: Path) -> None:
 
 def test_wrapper_check_error_is_not_reported_as_tampering(tmp_path: Path) -> None:
     victim = FakeVictim(tmp_path)
-    assert victim.sh("add", AID, "10.10.10.10")[0] == 0
+    assert victim.sh("add", AID, "10.10.10.10", "30")[0] == 0
     Path(f"{victim.state}.check_broken").touch()
     assert victim.sh("check", AID, "10.10.10.10")[0] == 1
 
@@ -512,12 +516,15 @@ AID = "ACT-20261201-0badc0de"
 @pytest.mark.parametrize(
     "args",
     [
-        ["add", AID, "10.10.1.30"], ["add", AID, "10.10.1.20"], ["add", AID, "192.168.94.133"],
-        ["add", AID, "10.10.10.20"], ["add", AID, "10.10.10.30"], ["add", AID, "10.10.10.1"],
-        ["add", AID, "10.10.10.0"], ["add", AID, "10.10.10.255"], ["add", AID, "10.10.10.0/24"],
-        ["add", AID, "10.10.10.010"], ["add", AID, "10.10.10.10 -j ACCEPT"], ["add", AID, "10.10.10.10;id"],
-        ["add", "ACT-x", "10.10.10.10"], ["add", f"{AID};id", "10.10.10.10"], ["flush", AID, "10.10.10.10"],
-        ["-F", AID, "10.10.10.10"], ["add", AID], ["add", AID, "10.10.10.10", "extra"], ["list", "x"], [],
+        *(["add", AID, ip, "30"] for ip in (
+            "10.10.1.30", "10.10.1.20", "192.168.94.133", "10.10.10.20", "10.10.10.30", "10.10.10.1",
+            "10.10.10.0", "10.10.10.255", "10.10.10.0/24", "10.10.10.010", "10.10.10.10 -j ACCEPT",
+            "10.10.10.10;id",
+        )),
+        *(["add", AID, "10.10.10.10", ttl] for ttl in ("0", "121", "030", "-5", "abc", "30;id", "")),
+        ["add", "ACT-x", "10.10.10.10", "30"], ["add", f"{AID};id", "10.10.10.10", "30"],
+        ["flush", AID, "10.10.10.10"], ["-F", AID, "10.10.10.10"], ["add", AID], ["add", AID, "10.10.10.10"],
+        ["add", AID, "10.10.10.10", "30", "extra"], ["remove", AID, "10.10.10.10", "30"], ["list", "x"], [],
     ],
 )
 def test_wrapper_rejects_bad_arguments(tmp_path: Path, args: list[str]) -> None:
@@ -528,7 +535,7 @@ def test_wrapper_rejects_bad_arguments(tmp_path: Path, args: list[str]) -> None:
 def test_wrapper_refuses_unconfigured_or_management_interface(tmp_path: Path) -> None:
     for name, kwargs in (("a", {"iface": "CHANGE_ME"}), ("b", {"addr": "10.10.1.20"}), ("c", {"iface": "lo"})):
         victim = FakeVictim(tmp_path / name, **kwargs)
-        assert victim.sh("add", AID, "10.10.10.10")[0] == 2 and victim.rules() == []
+        assert victim.sh("add", AID, "10.10.10.10", "30")[0] == 2 and victim.rules() == []
 
 
 def test_wrapper_protected_list_covers_the_configured_lab_assets() -> None:
@@ -542,9 +549,9 @@ def test_wrapper_only_touches_its_own_rule(tmp_path: Path) -> None:
     victim = FakeVictim(tmp_path)
     victim.state.write_text("INPUT -p tcp --dport 22 -j ACCEPT\n", encoding="utf-8")
     assert victim.sh("check", AID, "10.10.10.10")[0] == 3
-    assert victim.sh("add", AID, "10.10.10.10")[0] == 0
-    assert victim.sh("add", AID, "10.10.10.10")[0] == 0 and len(victim.rules()) == 2  # idempotent
-    assert victim.sh("add", AID, "10.10.10.11")[0] == 4  # same tag, other address
+    assert victim.sh("add", AID, "10.10.10.10", "30")[0] == 0
+    assert victim.sh("add", AID, "10.10.10.10", "30")[0] == 0 and len(victim.rules()) == 2  # idempotent
+    assert victim.sh("add", AID, "10.10.10.11", "30")[0] == 4  # same tag, other address
     assert victim.sh("list") == (0, f"SOAR-{AID}\n")
     assert victim.sh("remove", AID, "10.10.10.11")[0] == 4 and len(victim.rules()) == 2
     assert victim.sh("remove", AID, "10.10.10.10")[0] == 0
@@ -555,9 +562,46 @@ def test_wrapper_only_touches_its_own_rule(tmp_path: Path) -> None:
 def test_wrapper_never_reports_absent_when_iptables_fails(tmp_path: Path) -> None:
     victim = FakeVictim(tmp_path)
     Path(f"{victim.state}.broken").touch()
-    for verb in ("check", "add", "remove"):
-        assert victim.sh(verb, AID, "10.10.10.10")[0] == 1
+    for args in (["check"], ["add", "30"], ["remove"]):
+        assert victim.sh(args[0], AID, "10.10.10.10", *args[1:])[0] == 1
     assert victim.sh("list")[0] == 1
+
+
+# --- expiry on the victim itself ------------------------------------------------------------------
+
+def test_every_rule_gets_its_own_expiry_before_it_exists(tmp_path: Path) -> None:
+    victim = FakeVictim(tmp_path)
+    assert victim.sh("add", AID, "10.10.10.10", "30")[0] == 0
+    [[unit, delay, _script, *command]] = victim.timers()
+    assert (unit, delay, command) == (f"soar-ttl-{AID}", "32min", ["remove", AID, "10.10.10.10"])
+    assert victim.sh("add", AID, "10.10.10.10", "120")[0] == 0  # asking again never pushes the expiry back
+    assert victim.timers()[0][1] == "32min"
+    assert victim.fire_timers() == [0] and victim.rules() == [] and victim.timers() == []
+
+
+def test_no_expiry_means_no_rule_and_removal_cancels_the_timer(tmp_path: Path) -> None:
+    victim = FakeVictim(tmp_path)
+    Path(f"{victim.timer_file}.broken").touch()
+    assert victim.sh("add", AID, "10.10.10.10", "30")[0] == 1 and victim.rules() == []
+    Path(f"{victim.timer_file}.broken").unlink()
+    assert victim.sh("add", AID, "10.10.10.10", "30")[0] == 0
+    assert victim.sh("remove", AID, "10.10.10.10")[0] == 0 and victim.timers() == []
+    assert victim.sh("add", AID, "10.10.10.10", "30")[0] == 0
+    victim.state.write_text("", encoding="utf-8")  # rule gone some other way: the timer must not linger
+    assert victim.sh("remove", AID, "10.10.10.10")[0] == 3 and victim.timers() == []
+
+
+@pytest.mark.parametrize(("minutes", "expected"), [(30, ActionState.NEEDS_REVIEW), (33, ActionState.ROLLED_BACK)])
+async def test_rule_gone_by_victim_expiry_is_normal_only_after_the_deadline(
+    tmp_path: Path, minutes: int, expected: ActionState
+) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.activate()
+    assert env.victim.fire_timers() == [0]  # at 30 min sharp the victim has not fired yet: someone else did
+    env.clock.now += timedelta(minutes=minutes)
+    await env.flow.reconcile()
+    assert env.get(action).state == expected
 
 
 # --- SSH transport and call graph ----------------------------------------------------------------

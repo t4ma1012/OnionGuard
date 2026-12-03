@@ -45,6 +45,7 @@ from soar.integration.zeek_store import ZeekStore
 from soar.rag.store import KnowledgeBase, load_knowledge_base
 from soar.response.executor import Executor, VictimShell, executor_from_env
 from soar.response.policy import PolicyEngine, load_policies
+from soar.response.reconciler import Reconciler
 from soar.response.state_store import ActionStore, utcnow
 from soar.response.workflow import ResponseWorkflow
 from soar.telegram.api import Button, TelegramClient, TelegramError
@@ -98,6 +99,108 @@ def single_instance(path: str | Path) -> IO[str]:
         handle.close()
         raise RuntimeError(f"another soar.app already holds {path}") from None
     return handle
+
+
+def secrets_problem(settings: Settings, env: Mapping[str, str]) -> str | None:
+    """Why the secrets are unusable (names only, never values), or None when the full service may run."""
+    token = env.get(TOKEN_ENV, "").strip()
+    if not token:
+        return f"thiếu {TOKEN_ENV}"
+    try:
+        BotApiClient(token)
+    except TelegramError:
+        return f"{TOKEN_ENV} sai dạng"
+    if settings.llm_provider in ("openai_compat", "anthropic"):
+        default = "ANTHROPIC_API_KEY" if settings.llm_provider == "anthropic" else "OPENAI_API_KEY"
+        name = settings.llm_api_key_env or default
+        key = env.get(name, "").strip()
+        if not key:
+            return f"thiếu {name}"
+        if not key.isascii() or not key.isprintable() or any(c.isspace() for c in key):
+            return f"{name} sai dạng"
+    return None
+
+
+class RemoveOnlyShell:
+    """The only way the cleanup mode can reach the victim: looking and removing. Applying is impossible."""
+
+    def __init__(self, inner: VictimShell) -> None:
+        self._inner = inner
+
+    async def run(self, management_ip: str, args: Sequence[str]) -> tuple[int, str]:
+        if not args or args[0] not in ("check", "remove"):
+            raise PermissionError("cleanup mode never applies or extends a rule")
+        return await self._inner.run(management_ip, args)
+
+
+class CleanupApp:
+    """Secrets missing or broken: remove expired SOAR-* rules and nothing else.
+
+    No log reading, no triage, no Telegram, no policy engine, no execution of approvals.
+    """
+
+    def __init__(
+        self,
+        settings: Settings,
+        reason: str,
+        *,
+        env: Mapping[str, str],
+        shell: VictimShell | None = None,
+        clock: Callable[[], datetime] = utcnow,
+    ) -> None:
+        self.settings = settings
+        self._lock = single_instance(f"{settings.actions_db}.lock")
+        torn = repair_torn_tail(settings.audit_path)
+        self.audit = AuditLog(settings.audit_path)
+        if torn:
+            self.audit.append("audit_torn_tail", {"bytes": len(torn), "sha256": sha256_hex(torn.hex())})
+        self.actions = connect(settings.actions_db)
+        store = ActionStore(self.actions)
+        executor = (
+            Executor(settings, store, self.audit, shell, clock=clock)
+            if shell is not None
+            else executor_from_env(settings, store, self.audit, env)  # the live flag is still required
+        )
+        executor.clock = clock
+        if executor.shell is not None:
+            executor.shell = RemoveOnlyShell(executor.shell)
+        self.executor = executor
+        self.reconciler = Reconciler(executor)
+        self.audit.append("cleanup_mode_start", {"reason": reason, "executor_live": executor.live})
+
+    async def run_once(self) -> None:
+        await self.reconciler.run_once(cleanup_only=True)
+
+    async def run(self, stop: asyncio.Event) -> None:
+        await _repeat(self.audit, "cleanup", self.run_once, min(self.settings.poll_interval_seconds, 5.0), stop)
+
+    async def close(self) -> None:
+        self.actions.close()
+        self._lock.close()
+
+
+async def _repeat(
+    audit: AuditLog,
+    name: str,
+    step: Callable[[], Awaitable[None]],
+    interval: float,
+    stop: asyncio.Event,
+    wake: asyncio.Event | None = None,
+) -> None:
+    """Repeat *step*; an error is recorded and backed off, it never ends the loop or the others."""
+    failures = 0
+    while not stop.is_set():
+        try:
+            await step()
+            failures = 0
+        except Exception as exc:
+            failures += 1
+            _LOGGER.warning("loop_error", loop=name, error=f"{type(exc).__name__}: {exc}"[:300])
+            if failures == 1:  # one audit line per outage, not one per retry
+                audit.append("app_loop_error", {"loop": name, "error": type(exc).__name__})
+        delay = min(60.0, interval * 2 ** min(failures - 1, 6)) if failures else interval
+        with suppress(asyncio.TimeoutError):  # builtin TimeoutError only aliases it from 3.11
+            await asyncio.wait_for((wake or stop).wait(), delay)  # new work cuts a back-off short
 
 
 class App:
@@ -257,12 +360,12 @@ class App:
     async def run(self, stop: asyncio.Event) -> None:
         interval = self.settings.poll_interval_seconds
         loops = [
-            self._loop("ingest", self.ingest_once, interval, stop),
-            self._loop("act", self.act_once, min(interval, 5.0), stop, self.wake),
-            self._loop("deliver", self.deliver_once, 5.0, stop, self.outbox),
+            _repeat(self.audit, "ingest", self.ingest_once, interval, stop),
+            _repeat(self.audit, "act", self.act_once, min(interval, 5.0), stop, self.wake),
+            _repeat(self.audit, "deliver", self.deliver_once, 5.0, stop, self.outbox),
         ]
         if self.poller is not None:
-            loops.append(self._loop("telegram", self.telegram_once, 1.0, stop))
+            loops.append(_repeat(self.audit, "telegram", self.telegram_once, 1.0, stop))
         tasks = [asyncio.create_task(c) for c in loops]
         stopper = asyncio.create_task(stop.wait())
         try:
@@ -274,35 +377,27 @@ class App:
                 task.cancel()
             await asyncio.gather(stopper, *tasks, return_exceptions=True)
 
-    async def _loop(
-        self,
-        name: str,
-        step: Callable[[], Awaitable[None]],
-        interval: float,
-        stop: asyncio.Event,
-        wake: asyncio.Event | None = None,
-    ) -> None:
-        """Repeat *step*; an error is recorded and backed off, it never ends the loop or the others."""
-        failures = 0
-        while not stop.is_set():
-            try:
-                await step()
-                failures = 0
-            except Exception as exc:
-                failures += 1
-                _LOGGER.warning("loop_error", loop=name, error=f"{type(exc).__name__}: {exc}"[:300])
-                if failures == 1:  # one audit line per outage, not one per retry
-                    self.audit.append("app_loop_error", {"loop": name, "error": type(exc).__name__})
-            delay = min(60.0, interval * 2 ** min(failures - 1, 6)) if failures else interval
-            with suppress(asyncio.TimeoutError):  # builtin TimeoutError only aliases it from 3.11
-                await asyncio.wait_for((wake or stop).wait(), delay)  # new work cuts a back-off short
-
     async def close(self) -> None:
         self.service.close()
         await self.adapter.close()
         self.checkpoints.close()
         self.actions.close()
         self._lock.close()
+
+
+async def _serve(app: App | CleanupApp, once: bool) -> int:
+    try:
+        if once:
+            await app.run_once()
+            return 0
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, stop.set)
+        await app.run(stop)
+        return 0
+    finally:
+        await app.close()
 
 
 async def run(args: argparse.Namespace) -> int:
@@ -312,6 +407,17 @@ async def run(args: argparse.Namespace) -> int:
     if args.max_alert_age is not None:
         settings = settings.model_copy(update={"alert_max_age_seconds": args.max_alert_age})
     setup_logging("INFO")
+    problem = secrets_problem(settings, os.environ)
+    if problem is not None:
+        cleanup = CleanupApp(settings, problem, env=os.environ)
+        mode = "LIVE, chỉ gỡ" if cleanup.executor.live else "DRY-RUN"
+        print(
+            f"soar.app: CHẾ ĐỘ DỌN DẸP ({problem}): không đọc log, không triage, không Telegram, không áp rule; "
+            f"chỉ gỡ rule SOAR-* quá hạn. executor={mode}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return await _serve(cleanup, args.once)
     key = load_hmac_key()  # fail-closed: SOAR_HMAC_KEY_FILE (0600) required
     analysts = load_analysts(settings.analysts_path)
     transport: Transport = (
@@ -339,18 +445,7 @@ async def run(args: argparse.Namespace) -> int:
     )
     if not analysts.analysts:
         print(f"WARNING: {settings.analysts_path} has no analyst: nobody is notified or can approve", file=sys.stderr)
-    try:
-        if args.once:
-            await app.run_once()
-            return 0
-        stop = asyncio.Event()
-        loop = asyncio.get_running_loop()
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(sig, stop.set)
-        await app.run(stop)
-        return 0
-    finally:
-        await app.close()
+    return await _serve(app, args.once)
 
 
 def main(argv: list[str] | None = None) -> int:

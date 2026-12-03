@@ -9,37 +9,62 @@ from __future__ import annotations
 from datetime import timedelta
 
 from soar.common.models import ActionState
-from soar.response.executor import RC_OK, Executor, RuleStatus, VictimUnreachable
+from soar.response.executor import (
+    APPLIED_UNCONFIRMED,
+    CHECKED_ABSENT,
+    RC_OK,
+    UNKNOWN,
+    Executor,
+    RuleStatus,
+    VictimUnreachable,
+)
 from soar.response.state_store import StoredAction
 
 NOT_LIVE = "real action but executor is in dry-run; check the victim by hand"
 # An "add" sent just before a crash may still land; must stay well above the SSH timeout.
 APPLY_GRACE = timedelta(seconds=120)
+# The victim removes a rule itself 2 minutes after our expiry; past this, a missing rule is expected.
+VICTIM_TTL_SLACK = timedelta(seconds=60)
+
+
+def _unknown(a: StoredAction) -> bool:
+    return a.state == ActionState.EXECUTING and (a.last_error or "").startswith(UNKNOWN)
 
 
 class Reconciler:
     def __init__(self, executor: Executor) -> None:
         self.executor = executor
 
-    async def run_once(self) -> list[StoredAction]:
-        """Return the actions whose state changed (for notification)."""
+    async def run_once(self, cleanup_only: bool = False) -> list[StoredAction]:
+        """Return the actions worth telling the approver about.
+
+        ``cleanup_only`` looks at nothing but real or recorded rules whose time is up.
+        """
         ex = self.executor
         async with ex.lock:
             changed: list[StoredAction] = []
-            if ex.live:  # reviews raised only because we could not look: take them back and remove the rule
+            if ex.live:  # reviews that still need their rule removed go back to the normal rollback path
                 for a in ex.store.list(ActionState.NEEDS_REVIEW):
-                    if a.last_error == NOT_LIVE:
+                    if a.last_error == NOT_LIVE or (a.last_error == APPLIED_UNCONFIRMED and self._due(a)):
                         ex.move(a.action_id, a.state, "review_resumed", state=ActionState.ACTIVE, last_error=None)
-            for action in ex.store.list(ActionState.PENDING, ActionState.APPROVED, ActionState.EXECUTING,
-                                        ActionState.ACTIVE):
+            states = [ActionState.EXECUTING, ActionState.ACTIVE]
+            if not cleanup_only:
+                states = [ActionState.PENDING, ActionState.APPROVED, *states]
+            for action in ex.store.list(*states):
+                if cleanup_only and not self._due(action):
+                    continue
                 try:
                     after = await self._reconcile(action)
                 except Exception as exc:  # one broken record must not stop other rollbacks
                     after = ex.move(action.action_id, action.state, "action_needs_review",
                                     state=ActionState.NEEDS_REVIEW, last_error=f"{type(exc).__name__}: {exc}")
-                if after.state != action.state:
+                newly_unknown = _unknown(after) and not _unknown(action)
+                if after.state != action.state or newly_unknown:
                     changed.append(after)
             return changed
+
+    def _due(self, a: StoredAction) -> bool:
+        return a.expires_at is None or self.executor.clock() >= a.expires_at
 
     async def _reconcile(self, a: StoredAction) -> StoredAction:
         ex, now = self.executor, self.executor.clock()
@@ -61,6 +86,9 @@ class Reconciler:
             if a.expires_at is None or now >= a.expires_at:
                 return ex.move(a.action_id, a.state, "action_needs_review", state=ActionState.NEEDS_REVIEW,
                                last_error=NOT_LIVE)
+            if a.state == ActionState.EXECUTING and not _unknown(a):
+                return ex.move(a.action_id, a.state, "verify_unreachable",
+                               last_error=f"{UNKNOWN} (this process is in dry-run)")
             return a
         if a.state == ActionState.EXECUTING:
             return await self._finish_executing(a)
@@ -79,22 +107,23 @@ class Reconciler:
                                   state=ActionState.NEEDS_REVIEW, last_error=why)
 
     async def _finish_executing(self, a: StoredAction) -> StoredAction:
-        """Crash or lost connection during apply: ask the victim what really happened."""
+        """Power cut or lost connection during apply: ask the victim. Never apply again by ourselves."""
         ex = self.executor
         try:
             status = await ex.status(a)
         except VictimUnreachable as exc:
-            return ex.move(a.action_id, a.state, "verify_unreachable", last_error=str(exc))
-        if status == RuleStatus.PRESENT:
-            applied = a.applied_at or ex.clock()
-            return ex.move(a.action_id, a.state, "action_active", state=ActionState.ACTIVE,
-                           applied_at=applied, last_error=None)
+            return ex.move(a.action_id, a.state, "verify_unreachable", last_error=f"{UNKNOWN} ({exc})")
+        if status == RuleStatus.PRESENT:  # blocked, but nobody saw it happen: a human confirms
+            return ex.move(a.action_id, a.state, "action_applied_unconfirmed", state=ActionState.NEEDS_REVIEW,
+                           applied_at=a.applied_at or ex.clock(), last_error=APPLIED_UNCONFIRMED)
         if status == RuleStatus.ABSENT:
             started = None if a.expires_at is None else a.expires_at - timedelta(minutes=a.duration_minutes)
             if started is not None and ex.clock() < started + APPLY_GRACE:
                 return a
+            late = a.expires_at is not None and ex.clock() >= a.expires_at + VICTIM_TTL_SLACK
+            note = "; it may have been applied and then expired on the victim" if late else ""
             return ex.move(a.action_id, a.state, "action_failed", state=ActionState.FAILED,
-                           last_error="interrupted before the rule was applied")
+                           last_error=f"{CHECKED_ABSENT} (execution was interrupted{note})")
         return self._review(a, "rule differs from what was requested")
 
     async def _rollback(self, a: StoredAction) -> StoredAction:
@@ -108,6 +137,9 @@ class Reconciler:
                 if a.rollback_attempts:  # our earlier remove worked but the answer was lost
                     return ex.move(a.action_id, a.state, "action_rolled_back", state=ActionState.ROLLED_BACK,
                                    last_error=None)
+                if a.expires_at is not None and now >= a.expires_at + VICTIM_TTL_SLACK:
+                    return ex.move(a.action_id, a.state, "action_rolled_back", state=ActionState.ROLLED_BACK,
+                                   last_error="already gone from the victim after expiry (its own timer or reboot)")
                 return self._review(a, f"rule {a.rule_ref} was removed outside the system")
             if status == RuleStatus.MISMATCH:
                 return self._review(a, f"rule {a.rule_ref} was changed; not removing it automatically")

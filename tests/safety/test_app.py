@@ -177,10 +177,69 @@ async def test_power_cut_right_after_the_rule_was_added(tmp_path: Path) -> None:
     victim.run = real_run  # type: ignore[method-assign]
     await rig.power_cut()
     await rig.cycle(3)
-    assert one_action_one_request(rig).state == ActionState.ACTIVE and len(victim.rules()) == 1
+    assert one_action_one_request(rig).state == ActionState.NEEDS_REVIEW and len(victim.rules()) == 1
+    assert len(alarms(rig, "ĐÃ bị chặn", "cần xác nhận")) == 1 and not alarms(rig, "CHƯA bị chặn")
+    assert [c[0] for c in victim.calls].count("add") == 1
     rig.clock.now += timedelta(minutes=31)
-    await rig.cycle()
+    await rig.cycle(3)
     assert one_action_one_request(rig).state == ActionState.ROLLED_BACK and victim.rules() == []
+
+
+def alarms(rig: Rig, *words: str) -> list[str]:
+    return [t for t in rig.server.sent(SENIOR.chat_id) if all(w in t for w in words)]
+
+
+async def interrupted_before_add(rig: Rig) -> FakeVictim:
+    app = rig.start()
+    await rig.cycle()
+    rig.press()
+    await app.telegram_once()
+    victim = rig.victim
+    assert victim is not None
+    real_run = victim.run
+
+    async def die_at_add(ip: str, args: Any) -> tuple[int, str]:
+        if args[0] == "add":
+            raise Killed
+        return await real_run(ip, args)
+
+    victim.run = die_at_add  # type: ignore[method-assign]
+    with pytest.raises(Killed):
+        await app.act_once()
+    victim.run = real_run  # type: ignore[method-assign]
+    return victim
+
+
+async def test_restart_with_no_rule_on_the_victim_says_not_blocked_after_asking(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, live=True)
+    victim = await interrupted_before_add(rig)
+    await rig.power_cut()
+    calls = len(victim.calls)
+    await rig.cycle()
+    assert not alarms(rig, "CHƯA bị chặn")  # the lost "add" could still land
+    rig.clock.now += timedelta(seconds=121)
+    await rig.cycle(3)
+    assert one_action_one_request(rig).state == ActionState.FAILED
+    assert len(alarms(rig, "Đã hỏi VIC", "CHƯA bị chặn")) == 1
+    assert {c[0] for c in victim.calls[calls:]} == {"check"} and victim.rules() == []
+
+
+async def test_restart_with_an_unreachable_victim_never_claims_not_blocked(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, live=True)
+    victim = await interrupted_before_add(rig)
+    victim.unreachable = True
+    await rig.power_cut()
+    await rig.cycle(3)
+    rig.clock.now += timedelta(hours=2)
+    await rig.cycle(3)
+    assert one_action_one_request(rig).state == ActionState.EXECUTING
+    assert len(alarms(rig, "KHÔNG XÁC ĐỊNH")) == 1
+    everything = " ".join(m["text"] for m in rig.server.messages.values())
+    assert "CHƯA bị chặn" not in everything and "chưa bị chặn" not in everything.lower()
+    victim.unreachable = False
+    await rig.cycle(3)
+    assert one_action_one_request(rig).state == ActionState.FAILED
+    assert len(alarms(rig, "Đã hỏi VIC", "CHƯA bị chặn")) == 1
 
 
 async def test_unannounced_state_change_is_reported_after_restart(tmp_path: Path) -> None:
@@ -363,4 +422,4 @@ async def test_a_failed_action_rings_the_phone_once(tmp_path: Path) -> None:
     action = one_action_one_request(rig)
     app.flow.store.conn.execute("UPDATE actions SET state = ? WHERE action_id = ?", ("failed", action.action_id))
     await rig.cycle(3)
-    assert len([t for t in rig.server.sent(SENIOR.chat_id) if "THẤT BẠI" in t and "CHƯA bị chặn" in t]) == 1
+    assert len(alarms(rig, "THẤT BẠI", "Không lệnh chặn nào được gửi")) == 1 and not alarms(rig, "CHƯA bị chặn")

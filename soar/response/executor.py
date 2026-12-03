@@ -29,6 +29,10 @@ LIVE_FLAG = "SOAR_EXECUTOR_LIVE"
 WRAPPER = "/usr/local/sbin/soar_contain.sh"
 ACTION_ID_RE = re.compile(r"^ACT-\d{8}-[0-9a-f]{8}$")
 RC_OK, RC_ABSENT, RC_MISMATCH = 0, 3, 4
+# last_error markers; the approver's messages are chosen from them, so a claim is only made when checked.
+CHECKED_ABSENT = "asked the victim: no such rule"
+UNKNOWN = "cannot tell whether the rule is on the victim"
+APPLIED_UNCONFIRMED = "execution was interrupted and the rule IS on the victim: please confirm"
 
 
 class VictimUnreachable(Exception):
@@ -111,7 +115,10 @@ class Executor:
         host = next((h for h in self.settings.inventory if h.target_host_id == action.target_host_id), None)
         if host is None or str(host.management_ip) != str(action.management_ip):
             raise ValueError("management_ip does not match the inventory")
-        rc, _ = await self.shell.run(str(action.management_ip), [verb, action.action_id, ip])
+        args = [verb, action.action_id, ip]
+        if verb == "add":  # the victim removes the rule by itself after this long, even if we are gone
+            args.append(str(action.duration_minutes))
+        rc, _ = await self.shell.run(str(action.management_ip), args)
         self.audit.append("victim_command", {"action_id": action.action_id, "verb": verb, "ip": ip, "rc": rc})
         return rc
 
@@ -178,12 +185,13 @@ class Executor:
             status = await self.status(action)
         except VictimUnreachable as exc:
             # The rule may or may not exist: stay "executing", the reconciler asks the victim later.
-            return self.move(action.action_id, ActionState.EXECUTING, "execute_unconfirmed", last_error=str(exc))
+            return self.move(action.action_id, ActionState.EXECUTING, "execute_unconfirmed",
+                             last_error=f"{UNKNOWN} ({exc})")
         if status == RuleStatus.PRESENT:
             return self._activate(action, None)
         if status == RuleStatus.ABSENT:
             return self.move(action.action_id, ActionState.EXECUTING, "action_failed",
-                             state=ActionState.FAILED, last_error=f"add returned {rc}, rule not present")
+                             state=ActionState.FAILED, last_error=f"{CHECKED_ABSENT} (add returned {rc})")
         return self.move(action.action_id, ActionState.EXECUTING, "action_needs_review",
                          state=ActionState.NEEDS_REVIEW, last_error="rule differs from what was requested")
 
