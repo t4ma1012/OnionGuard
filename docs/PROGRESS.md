@@ -1,5 +1,6 @@
 # Tiến độ (mới nhất ở trên)
 ngày giờ | task | ai làm | kết quả | file
+2026-12-03 08:55 | Bước 1: chọn LLM theo cấu hình (Gemini OpenAI-compatible, thử lại 429) | Claude | đạt: 282 test pass, ruff + mypy sạch (Python 3.10.22); chưa gọi Gemini thật | soar/ai/llm/factory.py, openai_compat.py, config/settings.yaml
 2026-12-03 08:19 | Review chéo Phase 4-6 + sửa lỗi | Claude | Codex gpt-6.2-sol/high 12 ý: sửa 9, giảm thiểu 1, ghi giới hạn 2; Gemini lỗi 2 lần (dừng); 266 test pass, ruff + mypy sạch | soar/response, soar/rag, scripts/soar_contain.sh, docs/BAO_CAO_DEM.md, docs/GIAI_THICH/2026-12-03-phase-4-7.md
 2026-12-03 08:16 | Phase 7 đánh giá TC01-TC15 trên fixture + FakeLLM/FakeTelegram; checklist sáng mai | Claude | đạt: 256 test pass; 16/16 hàng TC đạt; injection lọt validator 0/6; đổi nhãn do model bị lái KHÔNG chặn được; Gemini review lỗi 2 lần | fixtures/run_evaluation.py, docs/TEST_REPORT.md, docs/CHECKLIST_SANG_MAI.md
 2026-12-03 08:13 | Phase 6 SOAR: policy, executor DRY-RUN, state store, reconciler, soar_contain.sh, hướng dẫn VIC | Claude | đạt: 255 test pass, ruff + mypy --strict soar sạch; chưa chạy trên VIC thật; chưa shellcheck | soar/response, scripts/soar_contain.sh, scripts/setup_vic_soar_exec.md, config/policies

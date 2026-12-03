@@ -38,6 +38,7 @@ _ENV_OVERRIDABLE_FIELDS: tuple[str, ...] = (
     "llm_base_url",
     "llm_timeout_seconds",
     "llm_api_key_env",
+    "llm_max_tokens",
 )
 
 
@@ -107,12 +108,15 @@ class Settings(BaseModel):
     inventory: list[InventoryHost] = Field(default_factory=list)
     lab_cidr: str = "10.10.10.0/24"
     mgmt_cidr: str = "10.10.1.0/24"
-    llm_provider: str = "anthropic"
-    # TODO(CONFIRM): model id cuối cùng
-    llm_model: str = "claude-sonnet-4-20250514"
+    llm_provider: str = "fake"
+    llm_model: str = "TODO(CONFIRM)"  # the operator fills it in; until then the offline fake is used
     llm_base_url: str | None = None
     llm_timeout_seconds: float = Field(default=30.0, gt=0.0)
     llm_api_key_env: str | None = None
+    llm_max_tokens: int = Field(default=4096, ge=256, le=65536)
+    llm_max_retries: int = Field(default=3, ge=0, le=5)  # only on HTTP 429
+    llm_retry_base_seconds: float = Field(default=2.0, ge=0.0)
+    llm_retry_max_seconds: float = Field(default=30.0, ge=0.0, le=120.0)
 
     @field_validator("lab_cidr", "mgmt_cidr")
     @classmethod

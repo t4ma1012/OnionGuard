@@ -3,8 +3,9 @@
     python -m soar.cli_readonly --config config/settings.yaml [--once] [--no-delay] [--local]
 
 No token or Internet needed. Nothing is executed or enforced: this module does not import any
-response/executor code; a proposed containment is only printed. FakeLLM answers with the
-rule-based triage, but still goes through the real prompt builder and validator.
+response/executor code; a proposed containment is only printed. The LLM comes from the settings;
+without a model and key it is the FakeLLM, which answers with the rule-based triage but still goes
+through the real prompt builder and validator.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from datetime import date
 from pathlib import Path
 
 from soar.ai.fallback_rules import rule_based_triage
-from soar.ai.llm.fake import FakeLLMClient
+from soar.ai.llm.factory import select_llm
 from soar.ai.triage import TriageService
 from soar.common.audit import AuditLog
 from soar.common.config import load_settings
@@ -73,8 +74,9 @@ async def run(args: argparse.Namespace) -> int:
     )
 
     current: list[EvidenceBundle] = []  # the bundle being triaged, read by the fake LLM
-    llm = FakeLLMClient(lambda _system, _user: rule_based_triage(current[0], settings).model_dump_json())
-    triage = TriageService(llm, settings, audit, key)
+    llm = select_llm(settings, lambda _system, _user: rule_based_triage(current[0], settings).model_dump_json())
+    print(f"LLM: {llm.description}", file=sys.stderr)
+    triage = TriageService(llm.client, settings, audit, key, max_tokens=settings.llm_max_tokens)
 
     try:
         while True:

@@ -56,9 +56,11 @@ inventory:
   - target_host_id: "VIC"
     management_ip: "10.10.1.20"
     lab_ip: "10.10.10.20"
-llm_provider: "anthropic"
-# TODO(CONFIRM): model id cuối cùng
-llm_model: "claude-sonnet-4-20250514"
-llm_base_url: null
+# Gemini qua endpoint tương thích OpenAI. Thiếu model hoặc thiếu key trong môi trường thì dùng FakeLLM.
+llm_provider: "openai_compat"
+llm_model: "TODO(CONFIRM)"  # bạn điền tên model Gemini
+llm_base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
 llm_timeout_seconds: 30.0
-llm_api_key_env: null
+llm_api_key_env: "GEMINI_API_KEY"
+llm_max_tokens: 4096
+llm_max_retries: 3  # chỉ thử lại khi gặp 429

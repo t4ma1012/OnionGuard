@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
@@ -21,12 +23,27 @@ class OpenAICompatClient:
         api_key_env: str = "OPENAI_API_KEY",
         timeout: float = 30.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        max_retries: int = 0,
+        retry_base_seconds: float = 2.0,
+        retry_max_seconds: float = 30.0,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._model = model
         self._api_key_env = api_key_env
         self._timeout = timeout
         self._transport = transport
+        self._max_retries = max_retries
+        self._retry_base, self._retry_max = retry_base_seconds, retry_max_seconds
+        self._sleep = sleep
+
+    def _delay(self, resp: httpx.Response, attempt: int) -> float:
+        """Honour ``Retry-After`` seconds if given, else back off exponentially; both are capped."""
+        try:
+            wait = float(resp.headers.get("retry-after", ""))
+        except ValueError:
+            wait = self._retry_base * 2**attempt
+        return min(max(wait, 0.0), self._retry_max) if wait == wait else self._retry_max  # NaN -> cap
 
     async def complete(
         self,
@@ -58,7 +75,11 @@ class OpenAICompatClient:
         start = time.perf_counter()
         try:
             async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
-                resp = await client.post(url, headers=headers, json=payload)
+                for attempt in range(self._max_retries + 1):
+                    resp = await client.post(url, headers=headers, json=payload)
+                    if resp.status_code != 429 or attempt == self._max_retries:
+                        break
+                    await self._sleep(self._delay(resp, attempt))
         except httpx.HTTPError as exc:
             raise LLMUnavailable(f"OpenAI-compatible request failed: {type(exc).__name__}") from exc
         latency_ms = (time.perf_counter() - start) * 1000.0
