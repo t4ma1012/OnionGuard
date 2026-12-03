@@ -8,9 +8,15 @@
 9. ~~3 alert mục tiêu xảy ra lúc nào?~~ 2026-12-01 18:25 UTC; đã đọc bằng chế độ đọc bù.
 4. ~~Làm tiếp Phase 4 hay xác minh lab trước?~~ Đã có sự thật lab (bản `copy` của build prompt) và đã áp dụng.
 5. ~~`protected_assets` đã đủ chưa?~~ Đã bổ sung theo trả lời của bạn (thêm 192.168.94.x, VIC mgmt, gateway) + lớp 2 cấm cả dải 10.10.1.0/24 và 192.168.94.0/24. Còn thiếu: IP của host Windows trên VMnet10 (nếu có) — cho tôi biết để thêm.
-6. **Làm tiếp Phase 4 (RAG)?** Đề xuất: chạy thử UC02 thật trên lab với Phase 2/3 trước (chỉ đọc log, không chặn gì), rồi mới làm Phase 4.
+6. ~~Làm tiếp Phase 4?~~ Bạn đã yêu cầu làm Phase 4–7. (Câu cũ:) **Làm tiếp Phase 4 (RAG)?** Đề xuất: chạy thử UC02 thật trên lab với Phase 2/3 trước (chỉ đọc log, không chặn gì), rồi mới làm Phase 4.
 10. **SO có 12 alert sid 2002383 ngày 12-01, không phải 3** (2 đợt: 18:20 và 18:24, mỗi đợt 6). Đề xuất: coi 12 là đúng; kiểm tra lịch sử lệnh trên Kali xem bạn chạy tấn công mấy lần.
 11. **Cho phép gửi diff commit `c120fcb` cho Codex review?** (lần trước bị từ chối quyền). Đề xuất: cho phép, diff chỉ có code, không có key hay log SO.
 12. **Gộp nhánh `vm5-readonly-run` vào `master`?** Đề xuất: gộp sau khi có review ở câu 11; chưa push.
 13. **Vân tay SSH của SO** trong `docs/BAO_CAO_CHAY_THAT.md` mục 1 chưa đối chiếu. Đề xuất: bạn chạy `for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf $f; done` trên console SO và so.
 14. **Xóa `~t4ma/soar-deploy` trên VM5?** (bản chép tạm, `survey.txt` chứa dòng log SO). Đề xuất: xóa.
+15. **Làm 3 mảnh code còn thiếu để chạy thật (chọn LLM theo cấu hình, client Telegram thật, Phase 8 `soar/app.py`)?** Đề xuất: làm, vẫn test bằng giả lập. Mặc định nếu chưa trả lời: không làm, FakeLLM/FakeTelegram.
+16. **Provider và model LLM?** Đề xuất: OpenAI-compatible (`OPENAI_API_KEY`), bạn chọn tên model. Mặc định: FakeLLM, không gửi gì ra ngoài.
+17. **Chấp nhận việc ai giữ key `soar-exec` gọi thẳng được wrapper?** Đề xuất: chấp nhận cho lab, key chỉ user `soar` đọc. Mặc định: chưa cài key trên VIC.
+18. **Policy UC05 (DoS) có được phép đề xuất chặn không, khi IP nguồn có thể giả mạo?** Đề xuất: giữ, vì vẫn cần người duyệt và rule hết hạn sau 15 phút. Mặc định: executor dry-run.
+19. **IP host Windows trên VMnet10 có phải `10.10.10.1`; ai là người duyệt (Telegram user ID, vai trò)?** Đề xuất: kiểm bằng `ipconfig`; bạn là `senior_analyst`. Mặc định: `10.10.10.1` được bảo vệ, danh sách người duyệt rỗng.
+20. **Cho `agy` quyền chạy lệnh đọc để review (allow-rule trong settings của nó)?** Đề xuất: chỉ cho lệnh đọc, bạn tự thêm; không dùng `--dangerously-skip-permissions`. Mặc định: chỉ Codex review.

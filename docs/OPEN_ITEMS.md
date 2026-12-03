@@ -20,3 +20,6 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | IP host VMware trên VMnet10 (đang bảo vệ mặc định `10.10.10.1`) | `config/settings.yaml`, `scripts/soar_contain.sh` | `ipconfig` trên Windows | Chưa xác minh |
 | Ngưỡng policy UC05 (S0 ≥ 100; ≥ 20 trong 10 s) | `config/policies/PCY-CONTAIN-DOS.yaml` | chạy hping3 thật trên lab | Chưa xác minh |
 | Executor SSH tới VIC thật, `shellcheck` cho `soar_contain.sh` | `soar/response/executor.py`, `scripts/` | làm theo `scripts/setup_vic_soar_exec.md` mục 7 | Chưa xác minh |
+| Giới hạn: ai giữ key `soar-exec` gọi thẳng được wrapper (không qua policy/duyệt); danh sách bảo vệ trên VIC là bản chép tĩnh | `scripts/soar_contain.sh` | giữ key chỉ cho user `soar`; đổi `protected_assets` thì cài lại wrapper | Chấp nhận tạm |
+| Giới hạn: flood giả mạo IP nguồn có thể làm policy UC05 đề xuất chặn máy vô can; chỉ người duyệt ngăn được | `config/policies/PCY-CONTAIN-DOS.yaml` | quyết ở CAU_HOI 18 | Chưa quyết |
+| Giới hạn: lệnh `add` treo trên VIC quá 120 s rồi mới chạy sẽ để lại rule không ai theo dõi | `soar/response/reconciler.py` | `soar_contain.sh list` đối chiếu với store (chưa làm) | Chưa làm |

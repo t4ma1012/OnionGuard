@@ -13,7 +13,7 @@ from soar.ai.llm.fake import FakeLLMClient
 from soar.ai.prompt import build_prompt
 from soar.ai.triage import NO_KB_CONTEXT, TriageService
 from soar.rag import eval as rag_eval
-from soar.rag.store import KnowledgeBase, load_knowledge_base, verify_citation
+from soar.rag.store import KnowledgeBase, _resolve_source, load_knowledge_base, verify_citation
 from tests.safety.test_triage import KEY, _setup, _uc02
 
 POISON = (
@@ -69,6 +69,15 @@ def test_sources_outside_docs_are_refused(tmp_path: Path, path: str) -> None:
     )
     with pytest.raises(ValueError, match="not an allowed file"):
         load_knowledge_base(cfg, tmp_path)
+
+
+def test_docs_directory_symlinked_outside_the_repo_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "x.md").write_text("# H\ntext\n", encoding="utf-8")
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "repo" / "docs").symlink_to(tmp_path / "outside")
+    with pytest.raises(ValueError, match="not an allowed file"):
+        _resolve_source(tmp_path / "repo", "docs/x.md")
 
 
 def test_tc14_no_match_returns_nothing() -> None:

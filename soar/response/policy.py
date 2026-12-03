@@ -216,6 +216,8 @@ class PolicyEngine:
         policy = self.policies.get(action.policy_id)
         if bundle.bundle_id != action.evidence_bundle_id or policy is None:
             reasons = ["evidence bundle or policy does not belong to this action"]
+        elif action.approver_min_role != policy.constraints.approver_min_role:
+            reasons = ["policy approver role changed since the approval was requested"]
         else:
             request = ContainRequest(
                 policy.match.attack_label,

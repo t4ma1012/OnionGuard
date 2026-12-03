@@ -61,6 +61,7 @@ class ResponseWorkflow:
             duration_minutes=request.duration_minutes,
             approval_ttl=timedelta(seconds=self.settings.approval_ttl_seconds),
             now=self.engine.clock(),
+            dry_run=not self.executor.live,  # what the approver is shown
         )
         if not created:  # many alerts from one attacker must not become many approvals
             self.audit.append(

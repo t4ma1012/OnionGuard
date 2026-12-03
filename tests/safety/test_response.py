@@ -16,7 +16,7 @@ from soar.ai.fallback_rules import rule_based_triage
 from soar.ai.llm.fake import FakeLLMClient
 from soar.ai.triage import TriageService
 from soar.common.audit import AuditLog, verify_chain
-from soar.common.config import Settings
+from soar.common.config import Settings, load_settings
 from soar.common.crypto import canonical_json, hmac_sha256_hex, sha256_hex
 from soar.common.db import connect
 from soar.common.models import ActionState, EvidenceBundle, Integrity, Predicate
@@ -294,6 +294,10 @@ async def test_tc06_kill_mid_execution_then_restart(tmp_path: Path, when: str, e
     env.boot()  # VM5 restart
     assert env.get(action).state == ActionState.EXECUTING and env.get(action).expires_at is not None
     await env.flow.reconcile()
+    if when == "before_add":  # the lost "add" could still land: not "failed" until the grace period is over
+        assert env.get(action).state == ActionState.EXECUTING
+        env.clock.now += timedelta(seconds=121)
+        await env.flow.reconcile()
     assert env.get(action).state == expected
     assert len(victim.rules()) == (1 if expected == ActionState.ACTIVE else 0)
     if expected == ActionState.ACTIVE:  # the schedule survived the restart
@@ -406,6 +410,98 @@ async def test_real_action_is_not_marked_removed_by_a_dry_run_process(tmp_path: 
     env.clock.now += timedelta(minutes=31)
     await env.flow.reconcile()
     assert env.get(action).state == ActionState.NEEDS_REVIEW
+    env.victim = FakeVictim(tmp_path / "vic")  # live again: the rule must still get removed
+    env.boot()
+    await env.flow.reconcile()
+    assert env.get(action).state == ActionState.ROLLED_BACK and env.victim.rules() == []
+
+
+# --- regressions from the Codex review -----------------------------------------------------------
+
+
+async def test_add_cannot_be_sent_outside_an_approved_execution(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.propose()
+    assert not action.dry_run  # the approver is told this one is real
+    with pytest.raises(PermissionError):
+        await env.executor.call(action, "add")
+    assert env.victim.calls == []
+
+
+async def test_approval_given_for_a_dry_run_never_becomes_a_real_block(tmp_path: Path) -> None:
+    env = await lab(tmp_path, live=False)
+    action = await env.approve()
+    env.victim = FakeVictim(tmp_path / "vic")
+    env.boot()
+    result = await env.flow.on_approved(action.action_id)
+    assert result is not None and result.state == ActionState.FAILED and env.victim.calls == []
+
+
+@pytest.mark.parametrize("change", ["ttl", "role"])
+async def test_late_or_outdated_approval_is_not_executed(tmp_path: Path, change: str) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.approve()
+    if change == "role":
+        env.store.conn.execute("UPDATE actions SET approver_min_role = 'analyst'")
+        result = await env.flow.on_approved(action.action_id)
+        assert result is not None and result.state == ActionState.FAILED
+    else:
+        approved = env.engine.authorize(env.store, action.action_id, env.bundle)
+        assert approved is not None
+        env.clock.now += timedelta(hours=1)  # delayed between the policy check and the apply
+        assert (await env.executor.execute(approved)).state == ActionState.EXPIRED
+    assert env.victim.calls == []
+
+
+async def test_two_workers_apply_one_rule(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.approve()
+    approved = env.engine.authorize(env.store, action.action_id, env.bundle)
+    assert approved is not None
+    stale = env.get(action)
+    first = env.executor
+    await first.execute(approved)
+    other = Executor(env.settings, env.store, env.audit, env.victim, clock=env.clock)
+    real_get, reads = other.store.get, [stale]
+    other.store.get = lambda i: reads.pop() if reads else real_get(i)  # type: ignore[method-assign]
+    await other.execute(approved)  # it read "approved" before the winner claimed the action
+    assert [c[0] for c in env.victim.calls].count("add") == 1
+
+
+async def test_rollback_survives_a_grown_protected_list(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.activate()
+    env.settings = env.settings.model_copy(
+        update={"protected_assets": [*env.settings.protected_assets, "10.10.10.10"]}
+    )
+    env.boot()
+    env.clock.now += timedelta(minutes=31)
+    await env.flow.reconcile()
+    assert env.get(action).state == ActionState.ROLLED_BACK and env.victim.rules() == []
+
+
+async def test_one_failed_remove_counts_once(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action = await env.activate()
+    env.victim.fail_verbs = {"remove"}
+    env.clock.now += timedelta(minutes=31)
+    await env.flow.reconcile()
+    env.victim.fail_verbs, env.victim.drop_reply_for = set(), {"remove"}
+    env.clock.now += timedelta(minutes=5)
+    await env.flow.reconcile()
+    assert env.get(action).rollback_attempts == 2
+
+
+def test_wrapper_check_error_is_not_reported_as_tampering(tmp_path: Path) -> None:
+    victim = FakeVictim(tmp_path)
+    assert victim.sh("add", AID, "10.10.10.10")[0] == 0
+    Path(f"{victim.state}.check_broken").touch()
+    assert victim.sh("check", AID, "10.10.10.10")[0] == 1
 
 
 # --- wrapper script on the fake VIC --------------------------------------------------------------
@@ -433,6 +529,13 @@ def test_wrapper_refuses_unconfigured_or_management_interface(tmp_path: Path) ->
     for name, kwargs in (("a", {"iface": "CHANGE_ME"}), ("b", {"addr": "10.10.1.20"}), ("c", {"iface": "lo"})):
         victim = FakeVictim(tmp_path / name, **kwargs)
         assert victim.sh("add", AID, "10.10.10.10")[0] == 2 and victim.rules() == []
+
+
+def test_wrapper_protected_list_covers_the_configured_lab_assets() -> None:
+    script = Path("scripts/soar_contain.sh").read_text(encoding="utf-8")
+    listed = set(script.split('PROTECTED="', 1)[1].split('"', 1)[0].split())
+    configured = {str(a) for a in load_settings("config/settings.yaml").protected_assets}
+    assert {a for a in configured if a.startswith("10.10.10.") and "/" not in a} <= listed
 
 
 def test_wrapper_only_touches_its_own_rule(tmp_path: Path) -> None:

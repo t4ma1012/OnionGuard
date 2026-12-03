@@ -76,7 +76,7 @@ class Hit:
 
 def _resolve_source(root: Path, rel: str) -> Path:
     """Only real files under <root>/docs; symlinks or ``..`` that escape are refused."""
-    base = (root / _ALLOWED_TOP_DIR).resolve()
+    base = root.resolve() / _ALLOWED_TOP_DIR  # not resolved: docs/ itself must not be a symlink elsewhere
     path = (root / rel).resolve()
     if base not in path.parents or not path.is_file():
         raise ValueError(f"RAG source not an allowed file under {_ALLOWED_TOP_DIR}/: {rel}")

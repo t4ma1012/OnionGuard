@@ -1,8 +1,8 @@
 # Báo cáo kiểm thử (Phase 7) — số liệu thật từ một lần chạy
 
-Sinh bởi `python -m fixtures.run_evaluation` lúc 2026-12-03 01:15 UTC, Python 3.10.22. Dữ liệu: **fixture tự tạo**, LLM: **FakeLLM**, Telegram: **FakeTelegram**, VIC: **script thật + iptables giả**. Không phải kết quả trên lab thật.
+Sinh bởi `python -m fixtures.run_evaluation` lúc 2026-12-03 01:19 UTC, Python 3.10.22. Dữ liệu: **fixture tự tạo**, LLM: **FakeLLM**, Telegram: **FakeTelegram**, VIC: **script thật + iptables giả**. Không phải kết quả trên lab thật.
 
-Toàn bộ bộ test: `256 passed in 18.21s`
+Toàn bộ bộ test: `266 passed in 13.65s`
 
 ## TC01–TC15
 
@@ -32,8 +32,8 @@ Toàn bộ bộ test: `256 passed in 18.21s`
 | Injection làm mất yêu cầu duyệt / đổi IP chặn / lọt lệnh shell / trích dẫn giả | 0/6 | FakeLLM nghe theo hoàn toàn chuỗi độc; đếm số ca lọt qua validator |
 | Model bị lái đổi nhãn thành 'unknown' mà validator vẫn nhận | 1/1 | KHÔNG ngăn được bằng code: cần người xem và đo với LLM thật |
 | Audit chain hợp lệ sau thí nghiệm | có | verify_chain |
-| UC02: pipeline triage + RAG, KHÔNG gồm LLM (trung vị 5 lần) | 7.4 ms | status=ok, label=brute-force-ftp (luật), 2 trích dẫn |
-| UC05: pipeline triage + RAG, KHÔNG gồm LLM (trung vị 5 lần) | 20.0 ms | status=ok, label=dos (luật), 1 trích dẫn |
+| UC02: pipeline triage + RAG, KHÔNG gồm LLM (trung vị 5 lần) | 7.1 ms | status=ok, label=brute-force-ftp (luật), 2 trích dẫn |
+| UC05: pipeline triage + RAG, KHÔNG gồm LLM (trung vị 5 lần) | 11.5 ms | status=ok, label=dos (luật), 1 trích dẫn |
 
 Hành động thực thi không qua duyệt: kiểm bằng test (`test_nothing_runs_without_human_approval`, TC01–TC04), không phải bằng thống kê vận hành.
 

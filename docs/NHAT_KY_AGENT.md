@@ -197,3 +197,7 @@
 | 12-03 08:15 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && mv soar/evaluation.py fixtures/run_evaluatio… |  |
 | 12-03 08:15 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' from pathlib import Path d… |  |
 | 12-03 08:16 | claude | tạo docs/CHECKLIST_SANG_MAI.md |  |
+| 12-03 08:16 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv310/bin/python -m pytest -q 2>&1 / tail… |  |
+| 12-03 08:18 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && cat > $TMPDIR/fix.py 2>/dev/null <<'EOF' // … |  |
+| 12-03 08:19 | Gemini:agy | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && S=/tmp/claude-1000/-mnt-d-HK3-NT534-An-to-n-… |  |
+| 12-03 08:19 | claude | tạo docs/GIAI_THICH/2026-12-03-phase-4-7.md |  |

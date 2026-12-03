@@ -59,7 +59,10 @@ rule_status() {
   count=$(grep -cE -- "--comment \"?${tag}\"?( |$)" <<<"$rules" || true)
   [[ "$count" != "0" ]] || return 3
   [[ "$count" == "1" ]] || return 4
-  "$IPTABLES" -w -C "${rule[@]}" 2>/dev/null || return 4
+  local rc=0
+  "$IPTABLES" -w -C "${rule[@]}" 2>/dev/null || rc=$?
+  [[ "$rc" != 1 ]] || return 4
+  [[ "$rc" == 0 ]] || return 1 # lỗi tạm thời: không được kết luận rule đã bị sửa
 }
 
 status=0

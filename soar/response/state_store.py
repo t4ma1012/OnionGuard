@@ -76,6 +76,7 @@ class ActionStore:
         duration_minutes: int,
         approval_ttl: timedelta,
         now: datetime | None = None,
+        dry_run: bool = True,
     ) -> tuple[StoredAction, bool]:
         """Return ``(action, created)``; an open action for the same target and attacker is reused."""
         now = now or utcnow()
@@ -93,6 +94,7 @@ class ActionStore:
                 "nonce": secrets.token_hex(16),
                 "approval_expires_at": now + approval_ttl,
                 "created_at": now,
+                "dry_run": dry_run,
             }
         )
         values = action.model_dump(mode="json")

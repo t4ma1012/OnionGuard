@@ -132,6 +132,8 @@ sudo userdel -r soar-exec
 
 ## Giới hạn cần biết
 
+- Ai có private key của `soar-exec` gọi thẳng được script (không qua policy hay người duyệt). Giữ key chỉ cho user `soar`.
+- Danh sách bảo vệ trong script là bản chép tĩnh: đổi `protected_assets` trên VM5 thì sửa và cài lại script.
 - Rule iptables **không** được lưu qua khi VIC khởi động lại; ngược lại, nếu VM5 tắt thì rule **không tự hết hạn**
   trên VIC (việc gỡ do reconciler trên VM5 làm). Gỡ tay bằng mục 8 bước 1.
 - Nếu VIC dùng `ufw`/`nftables` riêng, kiểm tra rule SOAR không bị ghi đè.

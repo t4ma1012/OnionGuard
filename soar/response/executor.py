@@ -101,9 +101,13 @@ class Executor:
         if verb not in ("add", "remove", "check") or not ACTION_ID_RE.match(action.action_id):
             raise ValueError("refusing to build a command from invalid verb/action_id")
         ip = str(action.block_src_ip)
-        why = block_target_violation(ip, self.settings, victim_ip=action.lab_ip)
-        if why:
-            raise ValueError(why)
+        if verb == "add":  # check/remove must keep working if the protected list grows after the block
+            stored = self.store.get(action.action_id)
+            if stored is None or stored.state != ActionState.EXECUTING or str(stored.block_src_ip) != ip:
+                raise PermissionError("add is only sent for the stored action while it is executing")
+            why = block_target_violation(ip, self.settings, victim_ip=action.lab_ip)
+            if why:
+                raise ValueError(why)
         host = next((h for h in self.settings.inventory if h.target_host_id == action.target_host_id), None)
         if host is None or str(host.management_ip) != str(action.management_ip):
             raise ValueError("management_ip does not match the inventory")
@@ -147,16 +151,22 @@ class Executor:
             return action
         if (str(action.block_src_ip), str(action.management_ip)) != (approved.block_src_ip, approved.management_ip):
             raise PermissionError("approved parameters differ from the stored action")
+        if self.clock() >= action.approval_expires_at:
+            return self.move(action.action_id, ActionState.APPROVED, "approval_expired", state=ActionState.EXPIRED)
         why = block_target_violation(action.block_src_ip, self.settings, victim_ip=action.lab_ip)
+        if action.dry_run and self.live:
+            why = why or "approved while shown as DRY-RUN; propose again for a real block"
         if why:
             return self.move(action.action_id, ActionState.APPROVED, "execute_refused",
                              state=ActionState.FAILED, last_error=why)
         duration = timedelta(minutes=action.duration_minutes)
         # Write-ahead: "executing" (with its expiry) is durable BEFORE anything touches the victim.
-        action = self.move(action.action_id, ActionState.APPROVED, "action_executing",
-                           state=ActionState.EXECUTING, dry_run=not self.live, expires_at=self.clock() + duration)
-        if action.state != ActionState.EXECUTING:
-            return action
+        claimed = self.store.transition(action.action_id, ActionState.APPROVED, state=ActionState.EXECUTING,
+                                        dry_run=not self.live, expires_at=self.clock() + duration)
+        if claimed is None:  # another worker took it: only the winner may touch the victim
+            return self.store.get(action.action_id) or action
+        action = claimed
+        self.audit.append("action_executing", {"action_id": action.action_id, "dry_run": action.dry_run})
         if not self.live:
             self.audit.append("dry_run", {"action_id": action.action_id, "would_block": str(action.block_src_ip)})
             return self._activate(action, "dry-run: no rule was applied")

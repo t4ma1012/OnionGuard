@@ -16,7 +16,8 @@ STATE="@STATE@"; touch "$STATE"
 op="$1"; shift
 case "$op" in
   -S) echo "-P INPUT ACCEPT"; sed 's/^/-A /' "$STATE" ;;
-  -C) grep -qxF -- "$*" "$STATE" ;;
+  -C) [[ -f "$STATE.check_broken" ]] && exit 4
+      grep -qxF -- "$*" "$STATE" ;;
   -I) { echo "$*"; cat "$STATE"; } > "$STATE.new"; mv "$STATE.new" "$STATE" ;;
   -D) grep -qxF -- "$*" "$STATE" || exit 1
       awk -v r="$*" '!done && $0==r {done=1; next} {print}' "$STATE" > "$STATE.new"
