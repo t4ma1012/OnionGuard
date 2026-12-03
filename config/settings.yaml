@@ -62,7 +62,7 @@ inventory:
     lab_ip: "10.10.10.20"
 # Gemini qua endpoint tương thích OpenAI. Thiếu model hoặc thiếu key trong môi trường thì dùng FakeLLM.
 llm_provider: "openai_compat"
-llm_model: "TODO(CONFIRM)"  # bạn điền tên model Gemini
+llm_model: "gemini-3.5-flash-lite"  # người dùng chốt 2026-12-03 sau khi smoke_live --llm đạt
 llm_base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
 llm_timeout_seconds: 30.0
 llm_api_key_env: "GEMINI_API_KEY"

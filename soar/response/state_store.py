@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import secrets
 import sqlite3
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -77,8 +77,12 @@ class ActionStore:
         approval_ttl: timedelta,
         now: datetime | None = None,
         dry_run: bool = True,
+        link: Callable[[str], object] | None = None,
     ) -> tuple[StoredAction, bool]:
-        """Return ``(action, created)``; an open action for the same target and attacker is reused."""
+        """Return ``(action, created)``; an open action for the same target and attacker is reused.
+
+        ``link(action_id)`` runs inside the same transaction, so a power cut keeps both writes or neither.
+        """
         now = now or utcnow()
         action = StoredAction.model_validate(
             {
@@ -111,11 +115,15 @@ class ActionStore:
                 if existing.state == ActionState.PENDING and now >= existing.approval_expires_at:
                     self._write(existing.action_id, {"state": ActionState.EXPIRED})
                     continue
+                if link is not None:
+                    link(existing.action_id)
                 return existing, False
             self.conn.execute(
                 f"INSERT INTO actions ({','.join(_COLUMNS)}) VALUES ({','.join('?' * len(_COLUMNS))})",
                 [values[c] for c in _COLUMNS],
             )
+            if link is not None:
+                link(action.action_id)
         return action, True
 
     def _write(self, action_id: str, changes: dict[str, Any]) -> StoredAction:

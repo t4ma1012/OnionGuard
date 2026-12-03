@@ -126,6 +126,23 @@ def test_llm_check_refuses_without_a_model(tmp_path: Path, capsys: pytest.Captur
     assert "llm_model chưa được điền" in capsys.readouterr().out and settings.llm_base_url
 
 
+def test_telegram_check_leaves_other_presses_queued_for_the_service(tmp_path: Path) -> None:
+    analysts = tmp_path / "analysts.yaml"
+    analysts.write_text("analysts:\n  - {user_id: 111, chat_id: 111, role: senior_analyst}\n", encoding="utf-8")
+
+    class Presses(BotServer):
+        def handle(self, request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/getUpdates") and self.messages and not self.updates:
+                self.press("cbk_real_decision", 111)
+                self.press(self.button(1, 0), 111)
+            return super().handle(request)
+
+    server = Presses()
+    argv = args(tmp_path, "--telegram", "--analysts", str(analysts), "--wait", "0")
+    assert smoke_live.main(argv, {}, server.transport()) == 0
+    assert [body["offset"] for method, body in server.calls if method == "getUpdates"] == [0]
+
+
 @pytest.mark.parametrize(("presser", "code"), [(111, 0), (999, 1)])
 def test_telegram_check_accepts_only_a_configured_analyst(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], presser: int, code: int

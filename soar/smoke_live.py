@@ -214,21 +214,25 @@ async def check_telegram(
             return FAILED
         print(f"chờ bấm nút tối đa {wait:.0f} giây...", flush=True)
         chats = {a.user_id: a.chat_id for a in analysts.analysts}
-        deadline, offset = time.monotonic() + wait, 0
+        deadline = time.monotonic() + wait
         while True:
             remaining = max(deadline - time.monotonic(), 0.0)
-            for update in await api.get_updates(offset, int(min(remaining, 25))):
-                offset = max(offset, int(update.get("update_id", 0)) + 1)
+            # offset 0 throughout: confirming would also swallow real presses meant for the service
+            updates = await api.get_updates(0, int(min(remaining, 25)))
+            for position, update in enumerate(updates):
                 query = update.get("callback_query") or {}
                 sender = (query.get("from") or {}).get("id")
                 if query.get("data") == nonce and sender in sent:
                     await api.answer_callback(str(query.get("id", "")))
                     await api.edit_message(chats[sender], sent[sender], "SOAR smoke test: đã nhận nút bấm.")
-                    await api.get_updates(offset, 0)  # confirm, so it is not delivered to the service
+                    if position == 0:  # nothing older is pending, so confirming drops only our own press
+                        await api.get_updates(int(update.get("update_id", 0)) + 1, 0)
                     print("đã nhận nút bấm từ người duyệt: gửi, nhận và sửa tin đều chạy")
                     return OK
             if time.monotonic() >= deadline:
                 break
+            if updates:  # older presses stay queued, so the long poll returns at once: do not spin
+                await asyncio.sleep(1)
     except TelegramError as exc:
         print(f"lỗi Telegram: {exc}")
         return UNREACHABLE if "Connect" in str(exc) else FAILED

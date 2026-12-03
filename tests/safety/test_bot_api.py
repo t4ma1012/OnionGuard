@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -119,6 +120,31 @@ async def test_token_never_appears_in_errors_or_logs(caplog: pytest.LogCaptureFi
     with pytest.raises(TelegramError) as bad:
         BotApiClient("not a token/../x")
     assert "not a token" not in str(bad.value)
+
+
+async def test_a_token_straddling_the_cut_is_still_masked() -> None:
+    server = BotServer()
+    server.errors = [{"error_code": 400, "description": "x" * 190 + TOKEN}]
+    with pytest.raises(TelegramError) as error:
+        await client(server).send_message(1, "x")
+    assert TOKEN[:8] not in str(error.value)
+
+
+async def test_a_locked_database_does_not_confirm_the_press(tmp_path: Path) -> None:
+    env, server, bot, poller, queued, action_id = await setup(tmp_path)
+    server.press(server.button(1, APPROVE), SENIOR.user_id)
+    real = bot.handle_callback
+
+    async def locked(update: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    bot.handle_callback = locked  # type: ignore[method-assign,assignment]
+    with pytest.raises(sqlite3.OperationalError):
+        await poller.run_once(0)
+    assert poller.offset() == 0
+    bot.handle_callback = real  # type: ignore[method-assign]
+    await poller.run_once(0)
+    assert queued == [action_id]
 
 
 async def test_rate_limit_is_retried_a_bounded_number_of_times() -> None:

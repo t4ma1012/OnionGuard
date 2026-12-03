@@ -24,9 +24,11 @@ def configured(**changes: Any) -> Settings:
     return load_settings("config/settings.yaml").model_copy(update={"llm_model": "some-model", **changes})
 
 
-def test_shipped_settings_use_the_fake_until_the_model_is_filled_in() -> None:
+def test_shipped_settings_and_the_fake_while_the_model_is_not_filled_in() -> None:
     settings = load_settings("config/settings.yaml")
     assert settings.llm_base_url == BASE and settings.llm_api_key_env == "GEMINI_API_KEY"
+    assert settings.llm_model == "gemini-3.5-flash-lite"
+    settings = settings.model_copy(update={"llm_model": "TODO(CONFIRM)"})
     choice = select_llm(settings, lambda s, u: "{}", {"GEMINI_API_KEY": "k"})
     assert not choice.real and "llm_model" in choice.description
 

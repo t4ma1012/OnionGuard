@@ -10,7 +10,7 @@ Dịch vụ chạy `python -m soar.app`: đọc log SO → triage → Telegram �
 Trong WSL, thư mục dự án (không cần sudo; không có bí mật nào trong gói):
 
 ```bash
-tar --exclude=__pycache__ -cf - soar config scripts docs/spec docs/DECISIONS.md requirements.lock \
+tar --exclude=__pycache__ --exclude=config/analysts.yaml -cf - soar config scripts docs/spec docs/DECISIONS.md requirements.lock \
   | ssh lab-vm5-ai-soar 'rm -rf ~/soar-deploy/new && mkdir -p ~/soar-deploy/new && tar -xf - -C ~/soar-deploy/new'
 ```
 
@@ -30,7 +30,8 @@ sudo cp -r soar config scripts docs requirements.lock /opt/soar/app/
 # dịch vụ chỉ được ĐỌC code và cấu hình (nhất là danh sách người duyệt)
 sudo chown -R root:soar /opt/soar/app/soar /opt/soar/app/config /opt/soar/app/docs /opt/soar/app/scripts
 sudo chmod -R u=rwX,g=rX,o= /opt/soar/app/soar /opt/soar/app/config /opt/soar/app/docs /opt/soar/app/scripts
-sudo chown root:soar /opt/soar/app && sudo chmod 750 /opt/soar/app
+sudo chown -R root:soar /opt/soar/app/.venv && sudo chmod -R u=rwX,g=rX,o= /opt/soar/app/.venv
+sudo chown root:soar /opt/soar/app /opt/soar && sudo chmod 750 /opt/soar/app /opt/soar
 sudo install -d -o soar -g soar -m 750 /var/lib/soar/app /var/log/soar
 ```
 
@@ -88,6 +89,7 @@ Nội dung:
 ```ini
 [Service]
 UnsetEnvironment=
+UnsetEnvironment=SOAR_LLM_PROVIDER SOAR_LLM_BASE_URL SOAR_LLM_API_KEY_ENV SOAR_SO_HOST SOAR_ANALYSTS_PATH
 Environment=SOAR_EXECUTOR_LIVE=1
 ```
 

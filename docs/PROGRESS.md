@@ -1,5 +1,6 @@
 # Tiến độ (mới nhất ở trên)
 ngày giờ | task | ai làm | kết quả | file
+2026-12-03 16:55 | Gemini probe, Telegram thật, review Codex và sửa 8/12 + tin báo thất bại | Claude | đạt: gemini-3.5-flash-lite hợp lệ; Telegram gửi/nhận/sửa đạt; 361 test pass cục bộ | soar/, scripts/, docs/critiques/review-buoc1-6-codex.md; Claude + Codex:gpt-6.2-astra/high
 2026-12-03 12:29 | VM5 thật: cài code, test 3.10.12, smoke_live list-models/llm | Claude | bước 1-2 đạt (348 test trên VM5); bước 3 lỗi Gemini HTTP 503 2 lần -> dừng | soar/smoke_live.py, docs/BAO_CAO_VM5_THAT.md
 2026-12-03 11:09 | Xem dry-run VM5 (đạt) và vm5-egress.sh; cập nhật checklist | Claude | dry-run đạt trên VM5 (người dùng chạy); SO/VIC mgmt nằm trong 10.10.1.0/24 firewall cho phép | docs/CHECKLIST_SANG_MAI.md, docs/OPEN_ITEMS.md
 2026-12-03 11:05 | morning_vm5.sh hiểu dạng mảng ALLOW_HOSTS thật của VM5; sửa lỗi chèn sai với mảng nhiều dòng | Claude | đạt: 339 test pass, ruff + mypy sạch; dry-run trên VM5 do người dùng chạy bằng bản CŨ | scripts/morning_vm5.sh, tests/safety/test_morning_script.py

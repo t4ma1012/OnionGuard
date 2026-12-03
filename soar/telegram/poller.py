@@ -6,6 +6,7 @@ the second delivery harmless.
 
 from __future__ import annotations
 
+import sqlite3
 import time
 from collections.abc import Callable
 from typing import Any
@@ -48,6 +49,8 @@ class UpdatePoller:
                 continue
             try:
                 await self._handle(update)
+            except sqlite3.OperationalError:
+                raise  # locked or full database: keep the offset so Telegram delivers this press again
             except Exception as exc:  # one broken update must not block every later one
                 self.audit.append("telegram_update_error", {"update_id": update_id, "error": type(exc).__name__})
             self.conn.execute("INSERT OR REPLACE INTO tg_offset VALUES (1, ?, ?)", (update_id + 1, self.clock()))

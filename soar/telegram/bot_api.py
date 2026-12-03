@@ -71,7 +71,7 @@ class BotApiClient:
                 seconds = float(wait) if isinstance(wait, (int, float)) else float(2**attempt)
                 await self._sleep(min(max(seconds, 0.0), _MAX_RETRY_WAIT))
                 continue
-            description = str(data.get("description", ""))[:200].replace(self._token, "***")
+            description = str(data.get("description", "")).replace(self._token, "***")[:200]  # mask, then cut
             raise TelegramError(f"{method}: {code} {description}")
         raise TelegramError(f"{method}: no attempt made")
 

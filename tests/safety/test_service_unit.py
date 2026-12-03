@@ -23,6 +23,11 @@ def test_live_execution_cannot_come_from_the_unit_or_the_secrets_file() -> None:
     assert [x for x in LINES if "SOAR_EXECUTOR_LIVE" in x] == ["UnsetEnvironment=SOAR_EXECUTOR_LIVE"]
 
 
+def test_secrets_file_cannot_redirect_the_key_or_the_approvers() -> None:
+    unset = {name for x in LINES if x.startswith("UnsetEnvironment=") for name in x.split("=", 1)[1].split()}
+    assert {"SOAR_LLM_BASE_URL", "SOAR_LLM_API_KEY_ENV", "SOAR_ANALYSTS_PATH", "SOAR_SO_HOST"} <= unset
+
+
 def test_every_state_path_is_a_real_setting_inside_the_writable_directories(monkeypatch: object) -> None:
     env = dict(x.removeprefix("Environment=").split("=", 1) for x in LINES if x.startswith("Environment=SOAR_"))
     for name, value in env.items():

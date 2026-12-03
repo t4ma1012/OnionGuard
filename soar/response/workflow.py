@@ -80,9 +80,9 @@ class ResponseWorkflow:
             approval_ttl=timedelta(seconds=self.settings.approval_ttl_seconds),
             now=self.engine.clock(),
             dry_run=not self.executor.live,  # what the approver is shown
-        )
-        self.store.conn.execute(
-            "INSERT OR IGNORE INTO action_alerts VALUES (?, ?)", (bundle.bundle_id, action.action_id)
+            link=lambda action_id: self.store.conn.execute(
+                "INSERT OR IGNORE INTO action_alerts VALUES (?, ?)", (bundle.bundle_id, action_id)
+            ),
         )
         event = "action_pending" if created else "proposal_merged"
         self.audit.append(event, {"alert_id": bundle.alert.internal_id, "action_id": action.action_id})
@@ -145,6 +145,12 @@ class ResponseWorkflow:
             until = f" → {a.expires_at:%H:%M:%S} UTC" if a.expires_at and a.state == ActionState.ACTIVE else ""
             error = f" ({a.last_error[:200]})" if a.last_error else ""
             await self.bot.progress(action_id, f"⚙️ {mode}state={a.state.value}{until}{error}")
+            if a.state == ActionState.FAILED:
+                await self.bot.notice(
+                    f"failed:{action_id}",
+                    f"⚠️ {action_id}: THẤT BẠI, IP {a.block_src_ip} CHƯA bị chặn trên {a.target_host_id}. "
+                    f"Muốn chặn cần một yêu cầu mới.{error}",
+                )
             if a.state == ActionState.NEEDS_REVIEW:
                 await self.bot.notice(
                     f"review:{action_id}",

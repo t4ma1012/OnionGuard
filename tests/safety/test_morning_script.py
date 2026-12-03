@@ -10,10 +10,13 @@ import pytest
 SECRET = "sk-VERY-SECRET-value-0123456789"
 GOOD_SECRETS = f"# keys\nGEMINI_API_KEY={SECRET}\nTELEGRAM_BOT_TOKEN=123456:{SECRET}\n"
 HOSTS = ("generativelanguage.googleapis.com", "api.telegram.org")
+PLAIN = 'ALLOW_HOSTS=("api.anthropic.com")\n'
 
 
 class Vm:
-    def __init__(self, root: Path, egress: str = "api.anthropic.com:443\n", secrets: str = GOOD_SECRETS) -> None:
+    def __init__(
+        self, root: Path, egress: str = PLAIN, secrets: str = GOOD_SECRETS, egress_mode: str = "root:root:644"
+    ) -> None:
         self.root = root
         bin_dir, search = root / "bin", root / "systemd"
         bin_dir.mkdir()
@@ -29,7 +32,7 @@ class Vm:
         mocks = {
             "id": 'echo 0',
             "stat": f'case "${{@: -1}}" in {self.secrets}) echo root:soar:640 ;; {root}/key) echo soar:soar:600 ;; '
-            "*) echo root:root:644 ;; esac",
+            f"{self.egress}) echo {egress_mode} ;; *) echo root:root:644 ;; esac",
             # runuser -u soar -- timeout 6 bash -c SCRIPT [probe host port]
             "runuser": 'if [[ "${@: -1}" == true ]]; then exit 0; fi; '
             f'grep -qx "${{@: -2:1}} ${{@: -1}}" {self.open}',
@@ -63,29 +66,25 @@ def test_dry_run_changes_nothing_and_shows_the_plan(tmp_path: Path) -> None:
     vm = Vm(tmp_path)
     code, out = vm.run("--dry-run", "--apply-unit", "soar-egress")
     assert code == 0, out
-    assert "+ generativelanguage.googleapis.com:443" in out and "soar-egress.service" in out
-    assert vm.egress.read_text() == "api.anthropic.com:443\n" and vm.backups() == []
+    assert '+ ALLOW_HOSTS=("api.anthropic.com" "generativelanguage.googleapis.com"' in out
+    assert "soar-egress.service" in out
+    assert vm.egress.read_text() == PLAIN and vm.backups() == []
     assert not (tmp_path / "systemctl.log").exists()
 
 
-@pytest.mark.parametrize(
-    ("existing", "added"),
-    [
-        ("api.anthropic.com\n", "{h}"),
-        ("# allow\napi.anthropic.com:443\n", "{h}:443"),
-        ("allow api.anthropic.com 443", "allow {h} 443"),  # no trailing newline
-    ],
-)
-def test_follows_the_existing_format_with_a_backup_and_is_idempotent(tmp_path: Path, existing: str, added: str) -> None:
-    vm = Vm(tmp_path, egress=existing)
-    code, out = vm.run("--apply-unit", "soar-egress")
-    assert code == 0, out
-    expected = existing.rstrip("\n") + "\n" + "".join(added.format(h=h) + "\n" for h in HOSTS)
-    assert vm.egress.read_text() == expected
-    [backup] = vm.backups()
-    assert backup.read_text() == existing
+def test_real_run_restarts_the_named_unit(tmp_path: Path) -> None:
+    vm = Vm(tmp_path)
+    assert vm.run("--apply-unit", "soar-egress")[0] == 0
     assert "restart soar-egress" in (tmp_path / "systemctl.log").read_text()
-    assert vm.run()[0] == 0 and vm.egress.read_text() == expected and len(vm.backups()) == 1
+
+
+@pytest.mark.parametrize("mode", ["soar:soar:644", "root:root:666"])
+def test_wrongly_owned_egress_is_neither_edited_nor_applied(tmp_path: Path, mode: str) -> None:
+    vm = Vm(tmp_path, egress_mode=mode)
+    code, out = vm.run("--apply-unit", "soar-egress")
+    assert code == 1 and "không khởi động lại" in out
+    assert vm.egress.read_text() == PLAIN and vm.backups() == []
+    assert not (tmp_path / "systemctl.log").exists()
 
 
 VM5_LINE = 'ALLOW_HOSTS=("api.telegram.org" "api.anthropic.com" )\n'  # the real file on VM5
@@ -119,13 +118,16 @@ def test_real_vm5_array_format_is_extended_and_stays_valid_bash(tmp_path: Path) 
         "a.example.com b.example.com\n",
         "a.example.com\nallow b.example.com\n",
         "10.0.0.1 443\n",
+        "a.example.com:443\n",
+        "deny a.example.com 443\n",
+        "https://user:hunter2@a.example.com\n",
         "",
     ],
 )
 def test_unknown_format_is_never_edited(tmp_path: Path, existing: str) -> None:
     vm = Vm(tmp_path, egress=existing)
     code, out = vm.run()
-    assert code == 1 and "KHÔNG sửa gì" in out
+    assert code == 1 and "KHÔNG sửa gì" in out and "hunter2" not in out
     assert vm.egress.read_text() == existing and vm.backups() == []
 
 

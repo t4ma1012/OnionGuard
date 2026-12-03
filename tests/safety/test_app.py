@@ -334,3 +334,33 @@ async def test_running_loops_handle_an_approval_and_stop_cleanly(tmp_path: Path)
     await asyncio.wait_for(task, 5)
     one_action_one_request(rig)
     await app.close()
+
+
+async def test_a_cut_between_the_action_and_its_link_keeps_neither(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    app = rig.start()
+    real = app.flow.store.create_pending
+
+    def cut_inside(*args: Any, **kwargs: Any) -> Any:
+        def die(_action_id: str) -> None:
+            raise Killed
+
+        return real(*args, **{**kwargs, "link": die})
+
+    app.flow.store.create_pending = cut_inside  # type: ignore[method-assign]
+    with pytest.raises(Killed):
+        await app.run_once()
+    assert rig.actions() == []
+    await rig.power_cut()
+    await rig.cycle(3)
+    assert one_action_one_request(rig).state == ActionState.PENDING
+
+
+async def test_a_failed_action_rings_the_phone_once(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    app = rig.start()
+    await rig.cycle()
+    action = one_action_one_request(rig)
+    app.flow.store.conn.execute("UPDATE actions SET state = ? WHERE action_id = ?", ("failed", action.action_id))
+    await rig.cycle(3)
+    assert len([t for t in rig.server.sent(SENIOR.chat_id) if "THẤT BẠI" in t and "CHƯA bị chặn" in t]) == 1

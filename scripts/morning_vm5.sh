@@ -60,6 +60,7 @@ check_mode() { # <file> <các "chủ:nhóm:quyền" được chấp nhận>
     fi
   done
   bad "$file đang là $got, cần một trong: $2"
+  return 1
 }
 
 echo "== 1. File bí mật: tên biến và quyền (không in giá trị)"
@@ -150,7 +151,7 @@ update_array() { # <dòng ALLOW_HOSTS=(...)>
   done <"$EGRESS")
   replace_egress <<<"$content"
 }
-update_egress() {
+update_egress() { # chỉ hiểu đúng một dạng (mảng bash trên VM5); mọi dạng khác: không sửa, không in nội dung
   check_mode "$EGRESS" "root:root:644 root:root:640 root:root:600 root:soar:640 root:soar:644" || return 0
   local body
   body=$(grep -vE '^[[:space:]]*(#.*)?$' "$EGRESS" || true)
@@ -158,49 +159,12 @@ update_egress() {
     update_array "$body"
     return 0
   fi
-  local line trimmed host shape="" candidate present=" "
-  local -a found
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    trimmed="${line%%#*}"
-    trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
-    [[ -n "$trimmed" ]] || continue
-    mapfile -t found < <(grep -oE "$FQDN" <<<"$trimmed" || true)
-    if [[ ${#found[@]} -eq 0 ]]; then # dòng lạ: không đoán cấu trúc file
-      shape="?"
-      break
-    fi
-    candidate="${trimmed/"${found[0]}"/@HOST@}"
-    if [[ ${#found[@]} -ne 1 || "$trimmed" == *"="* || "$trimmed" == *","* || (-n "$shape" && "$candidate" != "$shape") ]]; then
-      shape="?"
-      break
-    fi
-    shape="$candidate"
-    present+="${found[0]} "
-  done <"$EGRESS"
-  if [[ -z "$shape" || "$shape" == "?" ]]; then
-    bad "không nhận ra định dạng (cần mỗi dòng một tên miền, cùng một kiểu). KHÔNG sửa gì. Nội dung hiện tại:"
-    cat -v "$EGRESS" | sed 's/^/         | /'
-    note "gửi nội dung trên cho Claude, hoặc tự thêm: $ALLOW"
-    return 0
-  fi
-  ok "định dạng mỗi dòng: ${shape/@HOST@/<tên miền>}"
-  local -a add=()
-  for host in $ALLOW; do
-    [[ "$present" == *" $host "* ]] || add+=("${shape/@HOST@/$host}")
-  done
-  if [[ ${#add[@]} -eq 0 ]]; then
-    ok "đã có đủ hai đích, không sửa"
-  elif [[ "$dry" == 1 ]]; then
-    note "sẽ sao lưu rồi thêm các dòng:"
-    printf '         + %s\n' "${add[@]}"
-  else
-    local content
-    content=$(cat "$EGRESS" && { [[ -z "$(tail -c1 "$EGRESS")" ]] || echo; } && printf '%s\n' "${add[@]}")
-    replace_egress <<<"$content"
-  fi
-  note_extra "$present"
+  bad "không nhận ra định dạng (cần đúng một dòng ALLOW_HOSTS=(\"<tên miền>\" ...)). KHÔNG sửa gì."
+  note "tự xem bằng: cat $EGRESS ; rồi thêm: $ALLOW"
 }
+before_egress=$failures
 update_egress
+egress_failures=$((failures - before_egress))
 
 echo "== 3. Cái gì áp egress.conf vào firewall?"
 # shellcheck disable=SC2086
@@ -212,7 +176,9 @@ else
   note "không thấy gì đọc egress.conf: sửa file có thể CHƯA đổi firewall (xem: nft list ruleset)"
 fi
 if [[ -n "$unit" ]]; then
-  if [[ "$dry" == 1 ]]; then
+  if [[ "$egress_failures" -gt 0 ]]; then
+    note "không khởi động lại $unit vì mục 2 lỗi (unit đó nạp egress.conf bằng quyền root)"
+  elif [[ "$dry" == 1 ]]; then
     note "sẽ chạy: systemctl restart $unit"
   elif systemctl restart "$unit"; then
     ok "đã khởi động lại $unit"

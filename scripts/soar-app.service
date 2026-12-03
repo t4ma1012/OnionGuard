@@ -11,6 +11,8 @@ WorkingDirectory=/opt/soar/app
 EnvironmentFile=/etc/soar/secrets.env
 # Applied last, so the live-execution flag can never arrive from the secrets file.
 UnsetEnvironment=SOAR_EXECUTOR_LIVE
+# Nor may it redirect the API key to another endpoint, or swap the approver list or the log source.
+UnsetEnvironment=SOAR_LLM_PROVIDER SOAR_LLM_BASE_URL SOAR_LLM_API_KEY_ENV SOAR_SO_HOST SOAR_ANALYSTS_PATH
 Environment=PYTHONUNBUFFERED=1
 Environment=SOAR_HMAC_KEY_FILE=/var/lib/soar/app/hmac.key
 Environment=SOAR_CHECKPOINT_DB=/var/lib/soar/app/soar.db
