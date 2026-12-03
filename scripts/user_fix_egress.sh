@@ -68,6 +68,8 @@ if ! systemctl start "$UNIT"; then
   systemctl start "$UNIT" || true
   fail "$UNIT chạy hỏng với bản mới: đã trả lại bản cũ"
 fi
+cached=$(grep -H . "$STATE"/ip/* 2>/dev/null | sed "s|^$STATE/ip/||") ||
+  fail "đã cài bản mới (bản cũ: $backup) nhưng chưa lưu được IP nào: xem journalctl -u $UNIT, rồi chạy: sudo systemctl start $UNIT"
 echo "[OK] đã sửa; bản cũ: $backup"
 echo "== IP đã lưu cho từng đích (đích nào thiếu là lần này chưa phân giải được)"
-grep -H . "$STATE"/ip/* 2>/dev/null | sed "s|^$STATE/ip/||" || echo "  chưa lưu được IP nào: xem journalctl -u $UNIT"
+echo "$cached"

@@ -47,7 +47,8 @@ from soar.telegram.api import Button, TelegramError
 from soar.telegram.bot_api import BotApiClient
 from soar.telegram.callbacks import load_analysts
 
-ALLOWED = ("GEMINI_API_KEY", "GROQ_API_KEY", "TELEGRAM_BOT_TOKEN")
+LLM_KEYS = ("GEMINI_API_KEY", "GROQ_API_KEY")
+ALLOWED = (*LLM_KEYS, "TELEGRAM_BOT_TOKEN")
 OK, FAILED, USAGE, UNREACHABLE = 0, 1, 2, 3
 
 
@@ -79,9 +80,9 @@ async def list_models(
     show: bool = True,
 ) -> int:
     name = settings.llm_api_key_env or ""  # only the key the config names may go to the config's host
-    key = env.get(name, "") if name in ALLOWED else ""
+    key = env.get(name, "") if name in LLM_KEYS else ""
     if not key:
-        print(f"thiếu {name or 'llm_api_key_env'} trong file env (chỉ đọc {', '.join(ALLOWED)})")
+        print(f"thiếu {name or 'llm_api_key_env'} trong file env (chỉ nhận {', '.join(LLM_KEYS)})")
         return USAGE
     base = (settings.llm_base_url or "").rstrip("/")
     if not base.startswith("https://"):

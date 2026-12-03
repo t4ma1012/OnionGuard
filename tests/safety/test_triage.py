@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from soar.ai.fallback_rules import rule_based_triage
+from soar.ai.llm.base import LLMRateLimited
 from soar.ai.llm.fake import FakeLLMClient, UnavailableLLMClient
 from soar.ai.prompt import build_prompt
 from soar.ai.triage import NO_KB_CONTEXT, TriageService
@@ -65,6 +66,25 @@ async def test_tc15_invalid_twice_is_triage_failed_not_forwarded(tmp_path: Path)
     out = await TriageService(llm, settings, audit, KEY).triage(_uc02(bundles))
     assert out.status == "triage_failed" and out.triage is None and out.attempts == 2
     assert _events(audit, tmp_path) == ["triage_failed"]
+
+
+async def test_a_repair_that_cannot_be_asked_falls_back_to_rules_instead_of_dropping_the_alert(tmp_path: Path) -> None:
+    settings, bundles, audit = await _setup(tmp_path)
+    asked: list[str] = []
+
+    def answer(system: str, user: str) -> str:
+        asked.append(user)
+        if len(asked) == 1:
+            return '{"summary": "LLM-ONLY-TEXT"}'
+        raise LLMRateLimited("429 token per minute")
+
+    bundle = _uc02(bundles)
+    out = await TriageService(FakeLLMClient(answer), settings, audit, KEY).triage(bundle)
+    assert out.status == "fallback" and out.triage is not None and out.attempts == 2 and len(out.usage) == 1
+    assert out.triage.attack_hypothesis.label == rule_based_triage(bundle, settings).attack_hypothesis.label
+    assert "LLM-ONLY-TEXT" not in out.triage.model_dump_json()  # the rejected answer is still never forwarded
+    assert "429 token per minute" in out.warnings[0] and any(w.startswith("attempt 1:") for w in out.warnings)
+    assert _events(audit, tmp_path) == ["triage_fallback"]
 
 
 async def test_one_repair_then_ok(tmp_path: Path) -> None:

@@ -98,6 +98,14 @@ def test_an_unknown_script_is_left_alone(tmp_path: Path) -> None:
     assert code == 1 and "không sửa" in out and vm.target.read_text(encoding="utf-8") == changed
 
 
+def test_a_run_that_caches_nothing_is_not_reported_as_fixed(tmp_path: Path) -> None:
+    vm = Vm(tmp_path)  # e.g. DNS down right now, or a unit that may not write under /var/lib
+    for host, _ in (TELEGRAM, GROQ):
+        (vm.dns / host).unlink()
+    code, out = vm.run()
+    assert code == 1 and "chưa lưu được IP nào" in out and "[OK] đã sửa" not in out
+
+
 def test_a_unit_that_fails_gets_the_old_script_back(tmp_path: Path) -> None:
     vm = Vm(tmp_path, unit_ok=False)
     code, out = vm.run()

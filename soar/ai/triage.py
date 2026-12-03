@@ -1,7 +1,7 @@
 """AI triage pipeline: verify bundle -> prompt -> LLM -> validate (1 repair) -> audit.
 
-Fallback to rule-based triage only when the LLM is unavailable (§12.2). Invalid LLM output
-after one repair is `triage_failed` and is never forwarded. Nothing here executes actions.
+Fallback to rule-based triage only when the LLM is unavailable (§12.2), also when that happens at the
+repair. Two invalid LLM outputs are `triage_failed`; invalid output is never forwarded. Nothing here executes actions.
 """
 
 from __future__ import annotations
@@ -63,10 +63,11 @@ class TriageService:
             try:
                 resp = await self.llm.complete(parts.system, user, max_tokens=self.max_tokens)
             except LLMUnavailable as e:
-                if attempt == 2:
-                    out.errors.append(f"LLM unavailable during repair: {e}")
-                    return self._finish(bundle, out)
-                return self._finish(bundle, self._fallback(bundle, rag_chunks, str(e)))
+                fallback = self._fallback(bundle, rag_chunks, str(e))
+                if attempt == 2:  # no repair to be had (e.g. quota): the alert still goes out, on rules alone
+                    fallback.attempts, fallback.usage = attempt, out.usage
+                    fallback.warnings += out.errors
+                return self._finish(bundle, fallback)
             out.usage.append(_usage(resp))
             res = validate_triage(resp.text, bundle, self.settings, kb_ids)
             if res.ok:

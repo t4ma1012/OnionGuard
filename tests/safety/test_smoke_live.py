@@ -260,10 +260,13 @@ def test_only_the_key_the_config_names_goes_to_the_configured_llm_host(
     assert groq not in out and KEY not in out and OLD_KEY not in out
 
 
-def test_a_key_name_outside_the_allow_list_sends_nothing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("name", ["OTHER", "TELEGRAM_BOT_TOKEN"])
+def test_a_name_that_is_not_an_llm_key_sends_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
     config = tmp_path / "s.yaml"
     config.write_text(
-        Path("config/settings.yaml").read_text(encoding="utf-8") + 'llm_api_key_env: "OTHER"\n', encoding="utf-8"
+        Path("config/settings.yaml").read_text(encoding="utf-8") + f'llm_api_key_env: "{name}"\n', encoding="utf-8"
     )
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -271,4 +274,4 @@ def test_a_key_name_outside_the_allow_list_sends_nothing(tmp_path: Path, capsys:
 
     argv = args(tmp_path, "--config", str(config), "--list-models")
     assert smoke_live.main(argv, {}, httpx.MockTransport(handle)) == 2
-    assert "OTHER" in capsys.readouterr().out
+    assert name in capsys.readouterr().out
