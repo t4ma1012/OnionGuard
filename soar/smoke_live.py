@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import secrets
 import sys
@@ -183,11 +184,26 @@ async def check_llm(
     return FAILED
 
 
+def _seen_by_service(audit_path: Path, token_hash: str, users: Sequence[int]) -> int | None:
+    """The analyst whose press of our button the running service has written to its audit log, if any."""
+    for line in audit_path.read_text(encoding="utf-8").splitlines():
+        if token_hash not in line:
+            continue
+        try:
+            data = json.loads(line)["data"]
+            if data["token_sha256"] == token_hash and data["from_id"] in users:
+                return int(data["from_id"])
+        except (ValueError, KeyError, TypeError):
+            continue  # a line still being written
+    return None
+
+
 async def check_telegram(
     analysts_path: str | Path,
     env: MutableMapping[str, str],
     wait: float,
     transport: httpx.AsyncBaseTransport | None = None,
+    service_audit: str | Path | None = None,
 ) -> int:
     """Send one test message with a button to every analyst and wait for one of them to press it."""
     token = env.get("TELEGRAM_BOT_TOKEN", "")
@@ -215,6 +231,17 @@ async def check_telegram(
         print(f"chờ bấm nút tối đa {wait:.0f} giây...", flush=True)
         chats = {a.user_id: a.chat_id for a in analysts.analysts}
         deadline = time.monotonic() + wait
+        while service_audit is not None:
+            # soar-app owns getUpdates (a second reader gets "409 Conflict"): watch what it records
+            presser = _seen_by_service(Path(service_audit), sha256_hex(nonce)[:16], list(sent))
+            if presser is not None:
+                await api.edit_message(chats[presser], sent[presser], "SOAR smoke test: dịch vụ đã nhận nút bấm.")
+                print("dịch vụ đang chạy đã nhận nút bấm của người duyệt: gửi, nhận và sửa tin đều chạy")
+                return OK
+            if time.monotonic() >= deadline:
+                print("tin đã gửi nhưng audit của dịch vụ chưa ghi lượt bấm nào")
+                return FAILED
+            await asyncio.sleep(min(2.0, max(deadline - time.monotonic(), 0.0)))
         while True:
             remaining = max(deadline - time.monotonic(), 0.0)
             # offset 0 throughout: confirming would also swallow real presses meant for the service
@@ -252,6 +279,7 @@ def main(
     parser.add_argument("--model", action="append", help="model cần thử thay llm_model; lặp lại, tối đa 3")
     parser.add_argument("--budget", type=float, default=120.0, help="tổng số giây cho --llm")
     parser.add_argument("--wait", type=float, default=120.0, help="giây chờ bấm nút Telegram")
+    parser.add_argument("--service-audit", help="khi soar-app đang chạy: file audit của nó, thay cho getUpdates")
     what = parser.add_mutually_exclusive_group(required=True)
     what.add_argument("--list-models", action="store_true")
     what.add_argument("--llm", action="store_true")
@@ -272,7 +300,8 @@ def main(
             return asyncio.run(list_models(settings, env, transport))
         if args.llm:
             return asyncio.run(check_llm(settings, env, args.model or [settings.llm_model], args.budget, transport))
-        return asyncio.run(check_telegram(args.analysts or settings.analysts_path, env, args.wait, transport))
+        analysts = args.analysts or settings.analysts_path
+        return asyncio.run(check_telegram(analysts, env, args.wait, transport, args.service_audit))
     except Exception as exc:  # a traceback could carry a URL or a header: type and masked text only
         print(f"lỗi: {type(exc).__name__}: {_mask(str(exc), env)[:300]}", file=sys.stderr)
         return FAILED

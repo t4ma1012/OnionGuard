@@ -11,7 +11,9 @@ import pytest
 
 from soar import smoke_live
 from soar.ai.fallback_rules import rule_based_triage
+from soar.common.audit import AuditLog
 from soar.common.config import load_settings
+from soar.common.crypto import sha256_hex
 from tests.safety.botapi_server import TOKEN, BotServer
 
 KEY = "gm-VERY-SECRET-0123456789"
@@ -159,4 +161,30 @@ def test_telegram_check_accepts_only_a_configured_analyst(
     server = Presses()
     argv = args(tmp_path, "--telegram", "--analysts", str(analysts), "--wait", "0")
     assert smoke_live.main(argv, {}, server.transport()) == code
+    assert TOKEN not in "".join(capsys.readouterr())
+
+
+@pytest.mark.parametrize(("presser", "code"), [(111, 0), (999, 1)])
+def test_telegram_check_beside_a_running_service_never_reads_updates(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], presser: int, code: int
+) -> None:
+    analysts = tmp_path / "analysts.yaml"
+    analysts.write_text("analysts:\n  - {user_id: 111, chat_id: 111, role: senior_analyst}\n", encoding="utf-8")
+    log = AuditLog(tmp_path / "audit.jsonl")
+    log.append("app_start", {})
+
+    class Service(BotServer):
+        def handle(self, request: httpx.Request) -> httpx.Response:
+            reply = super().handle(request)
+            if request.url.path.endswith("/sendMessage"):  # what the service records for an unknown button
+                token = sha256_hex(self.button(1, 0))[:16]
+                log.append("callback_rejected", {"code": "token_unknown", "from_id": presser, "token_sha256": token})
+            return reply
+
+    server = Service()
+    argv = args(tmp_path, "--telegram", "--analysts", str(analysts), "--wait", "0",
+                "--service-audit", str(tmp_path / "audit.jsonl"))
+    assert smoke_live.main(argv, {}, server.transport()) == code
+    methods = [method for method, _body in server.calls]
+    assert "getUpdates" not in methods and ("editMessageText" in methods) == (code == 0)
     assert TOKEN not in "".join(capsys.readouterr())
