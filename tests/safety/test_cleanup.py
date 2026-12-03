@@ -18,7 +18,7 @@ from tests.safety.botapi_server import TOKEN
 from tests.safety.test_app import Rig, one_action_one_request
 from tests.safety.victim import FakeVictim
 
-KEY_NAME = "GEMINI_API_KEY"
+KEY_NAME = "GROQ_API_KEY"
 
 
 def gemini() -> Settings:
@@ -31,8 +31,8 @@ def gemini() -> Settings:
         ({}, "thiếu TELEGRAM_BOT_TOKEN"),
         ({KEY_NAME: "k"}, "thiếu TELEGRAM_BOT_TOKEN"),
         ({"TELEGRAM_BOT_TOKEN": "garbage\r", KEY_NAME: "k"}, "TELEGRAM_BOT_TOKEN sai dạng"),
-        ({"TELEGRAM_BOT_TOKEN": TOKEN}, "thiếu GEMINI_API_KEY"),
-        ({"TELEGRAM_BOT_TOKEN": TOKEN, KEY_NAME: "two words"}, "GEMINI_API_KEY sai dạng"),
+        ({"TELEGRAM_BOT_TOKEN": TOKEN}, "thiếu GROQ_API_KEY"),
+        ({"TELEGRAM_BOT_TOKEN": TOKEN, KEY_NAME: "two words"}, "GROQ_API_KEY sai dạng"),
         ({"TELEGRAM_BOT_TOKEN": TOKEN, KEY_NAME: "good-key_123"}, None),
     ],
 )

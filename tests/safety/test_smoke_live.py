@@ -17,7 +17,11 @@ from soar.common.crypto import sha256_hex
 from tests.safety.botapi_server import TOKEN, BotServer
 
 KEY = "gm-VERY-SECRET-0123456789"
-ENV_TEXT = f"# c\nOTHER=nope\nGEMINI_API_KEY=\"{KEY}\"\nSOAR_EXECUTOR_LIVE=1\nTELEGRAM_BOT_TOKEN={TOKEN}\n"
+OLD_KEY = "gm-FAKE-gemini-key-for-tests"
+ENV_TEXT = (
+    f"# c\nOTHER=nope\nGEMINI_API_KEY={OLD_KEY}\nGROQ_API_KEY=\"{KEY}\"\nSOAR_EXECUTOR_LIVE=1\n"
+    f"TELEGRAM_BOT_TOKEN={TOKEN}\n"
+)
 
 
 def args(tmp_path: Path, *extra: str) -> list[str]:
@@ -28,7 +32,9 @@ def args(tmp_path: Path, *extra: str) -> list[str]:
 
 def test_only_the_allowed_names_are_loaded(tmp_path: Path) -> None:
     args(tmp_path)
-    assert smoke_live.load_env_file(tmp_path / "secrets.env") == {"GEMINI_API_KEY": KEY, "TELEGRAM_BOT_TOKEN": TOKEN}
+    assert smoke_live.load_env_file(tmp_path / "secrets.env") == {
+        "GEMINI_API_KEY": OLD_KEY, "GROQ_API_KEY": KEY, "TELEGRAM_BOT_TOKEN": TOKEN
+    }
 
 
 @pytest.mark.parametrize(
@@ -36,7 +42,7 @@ def test_only_the_allowed_names_are_loaded(tmp_path: Path) -> None:
     [
         (httpx.Response(200, json={"data": [{"id": "models/b"}, {"id": "models/a"}]}), 0, "models/a"),
         (httpx.Response(400, text=f"bad key {KEY}"), 1, "HTTP 400: bad key ***"),
-        (httpx.ConnectError(f"refused {KEY}"), 3, "không tới được host generativelanguage.googleapis.com"),
+        (httpx.ConnectError(f"refused {KEY}"), 3, "không tới được host api.groq.com"),
         (RuntimeError(f"boom {KEY}"), 1, "RuntimeError: boom ***"),
     ],
 )
@@ -58,7 +64,7 @@ def test_list_models_never_prints_the_key(
 def test_llm_check_goes_through_the_validator_with_synthetic_data(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("GEMINI_API_KEY", KEY)  # OpenAICompatClient reads the real process environment
+    monkeypatch.setenv("GROQ_API_KEY", KEY)  # OpenAICompatClient reads the real process environment
     sent: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -75,7 +81,7 @@ def test_llm_check_goes_through_the_validator_with_synthetic_data(
 def test_llm_check_tries_models_in_order_and_names_the_first_valid_one(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    monkeypatch.setenv("GROQ_API_KEY", KEY)
     seen: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -107,7 +113,7 @@ def test_llm_check_tries_models_in_order_and_names_the_first_valid_one(
 def test_llm_check_stops_at_the_time_budget(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    monkeypatch.setenv("GROQ_API_KEY", KEY)
 
     async def hang(request: httpx.Request) -> httpx.Response:
         await asyncio.sleep(30)
@@ -225,7 +231,7 @@ def test_check_keys_ignores_an_endpoint_left_in_the_environment(
         return httpx.Response(200, json={"data": []})
 
     assert smoke_live.main(args(tmp_path, "--check-keys"), {}, httpx.MockTransport(handle)) == 0
-    assert hosts == ["generativelanguage.googleapis.com", "api.telegram.org"]
+    assert hosts == ["api.groq.com", "api.telegram.org"]
 
 
 @pytest.mark.parametrize("what", ["--list-models", "--check-keys"])
@@ -250,7 +256,8 @@ def test_only_the_key_the_config_names_goes_to_the_configured_llm_host(
     argv = ["--env-file", str(env_file), "--config", str(config), what]
     assert smoke_live.main(argv, {}, httpx.MockTransport(handle)) == 1
     out = "".join(capsys.readouterr())
-    assert asked == [("api.groq.com", f"Bearer {groq}")] and groq not in out and KEY not in out
+    assert asked == [("api.groq.com", f"Bearer {groq}")] and not {groq, KEY, OLD_KEY} & set(out.split())
+    assert groq not in out and KEY not in out and OLD_KEY not in out
 
 
 def test_a_key_name_outside_the_allow_list_sends_nothing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -63,12 +63,12 @@ inventory:
   - target_host_id: "VIC"
     management_ip: "10.10.1.20"
     lab_ip: "10.10.10.20"
-# Gemini qua endpoint tương thích OpenAI. Thiếu model hoặc thiếu key trong môi trường thì dùng FakeLLM.
+# Groq qua endpoint tương thích OpenAI. Thiếu model hoặc thiếu key trong môi trường thì dùng FakeLLM.
 llm_provider: "openai_compat"
-llm_model: "gemini-3.5-flash-lite"  # người vận hành chọn 2026-12-03; đo trên VM5 (cảnh báo giả): 9/10 đạt
-llm_base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
+llm_model: "openai/gpt-oss-20b"  # người vận hành chọn 2026-12-04 (llama-3.1-8b-instant đã bị Groq ngừng 16/08/2026)
+llm_base_url: "https://api.groq.com/openai/v1"
 llm_timeout_seconds: 30.0
-llm_api_key_env: "GEMINI_API_KEY"
+llm_api_key_env: "GROQ_API_KEY"
 llm_max_tokens: 4096
 llm_max_retries: 3  # thử lại khi 503 (máy chủ quá tải); 429 (hết hạn mức) tối đa 1 lần nếu có Retry-After ngắn
 # Một lần gọi bỏ cuộc vì 503/quá hạn: nghỉ gọi LLM chừng này giây (cảnh báo trong lúc đó dùng luật ngay),

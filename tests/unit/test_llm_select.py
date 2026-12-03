@@ -17,7 +17,7 @@ from soar.ai.triage import TriageService
 from soar.common.audit import AuditLog
 from soar.common.config import Settings, load_settings
 
-BASE = "https://generativelanguage.googleapis.com/v1beta/openai/"
+BASE = "https://api.groq.com/openai/v1"
 
 
 def configured(**changes: Any) -> Settings:
@@ -26,11 +26,11 @@ def configured(**changes: Any) -> Settings:
 
 def test_shipped_settings_and_the_fake_while_the_model_is_not_filled_in() -> None:
     settings = load_settings("config/settings.yaml")
-    assert settings.llm_base_url == BASE and settings.llm_api_key_env == "GEMINI_API_KEY"
-    assert settings.llm_model == "gemini-3.5-flash-lite"
+    assert settings.llm_base_url == BASE and settings.llm_api_key_env == "GROQ_API_KEY"
+    assert settings.llm_model == "openai/gpt-oss-20b"
     assert settings.llm_overload_cooldown_seconds == 45 and settings.alert_merge_window_seconds == 120
     settings = settings.model_copy(update={"llm_model": "TODO(CONFIRM)"})
-    choice = select_llm(settings, lambda s, u: "{}", {"GEMINI_API_KEY": "k"})
+    choice = select_llm(settings, lambda s, u: "{}", {"GROQ_API_KEY": "k"})
     assert not choice.real and "llm_model" in choice.description
 
 
@@ -38,12 +38,12 @@ def test_shipped_settings_and_the_fake_while_the_model_is_not_filled_in() -> Non
     ("changes", "env"),
     [
         ({}, {}),
-        ({}, {"GEMINI_API_KEY": "  "}),
+        ({}, {"GROQ_API_KEY": "  "}),
         ({}, {"OPENAI_API_KEY": "k"}),
-        ({"llm_base_url": None}, {"GEMINI_API_KEY": "k"}),
-        ({"llm_base_url": "http://example.invalid/v1"}, {"GEMINI_API_KEY": "k"}),
-        ({"llm_provider": "fake"}, {"GEMINI_API_KEY": "k"}),
-        ({"llm_model": ""}, {"GEMINI_API_KEY": "k"}),
+        ({"llm_base_url": None}, {"GROQ_API_KEY": "k"}),
+        ({"llm_base_url": "http://example.invalid/v1"}, {"GROQ_API_KEY": "k"}),
+        ({"llm_provider": "fake"}, {"GROQ_API_KEY": "k"}),
+        ({"llm_model": ""}, {"GROQ_API_KEY": "k"}),
     ],
 )
 def test_anything_missing_means_fake(changes: dict[str, Any], env: dict[str, str]) -> None:
@@ -51,7 +51,7 @@ def test_anything_missing_means_fake(changes: dict[str, Any], env: dict[str, str
 
 
 def test_complete_configuration_selects_the_real_client_without_leaking_the_key() -> None:
-    choice = select_llm(configured(), lambda s, u: "{}", {"GEMINI_API_KEY": "sekret-value"})
+    choice = select_llm(configured(), lambda s, u: "{}", {"GROQ_API_KEY": "sekret-value"})
     assert choice.real and isinstance(choice.client, OpenAICompatClient)
     assert "sekret-value" not in choice.description
 
@@ -59,7 +59,7 @@ def test_complete_configuration_selects_the_real_client_without_leaking_the_key(
 def client(statuses: list[int], body: str, waits: list[float], retries: int = 3,
            headers: dict[str, str] | None = None, cap: float = 30.0) -> OpenAICompatClient:
     def handle(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == BASE + "chat/completions"
+        assert str(request.url) == f"{BASE}/chat/completions"
         status = statuses.pop(0)
         if status != 200:
             return httpx.Response(status, headers=headers or {}, text=f"upstream says no\x1b[31m test-key {'x' * 900}")
@@ -68,13 +68,13 @@ def client(statuses: list[int], body: str, waits: list[float], retries: int = 3,
     async def sleep(seconds: float) -> None:
         waits.append(seconds)
 
-    return OpenAICompatClient(BASE, "m", "GEMINI_API_KEY", transport=httpx.MockTransport(handle),
+    return OpenAICompatClient(BASE, "m", "GROQ_API_KEY", transport=httpx.MockTransport(handle),
                               max_retries=retries, retry_base_seconds=2.0, retry_max_seconds=cap, sleep=sleep)
 
 
 @pytest.fixture(autouse=True)
 def _key(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
 
 
 async def test_503_backs_off_2_5_15_seconds() -> None:
