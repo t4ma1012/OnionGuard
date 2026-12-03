@@ -13,7 +13,13 @@ from soar.response.reconciler import Reconciler
 from soar.response.state_store import StoredAction
 from soar.telegram.bot import SocBot
 
-_SCHEMA = "CREATE TABLE IF NOT EXISTS action_bundles (action_id TEXT PRIMARY KEY, bundle TEXT NOT NULL)"
+_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS action_bundles (action_id TEXT PRIMARY KEY, bundle TEXT NOT NULL)",
+    # Which action an alert's bundle went to: processing it again never opens a second action.
+    "CREATE TABLE IF NOT EXISTS action_alerts (bundle_id TEXT PRIMARY KEY, action_id TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS action_reports (action_id TEXT PRIMARY KEY, state TEXT NOT NULL)",
+)
+FALLBACK_NOTE = "⚠️ LLM không trả lời được: phân tích dưới đây theo luật cố định, không phải AI."
 
 
 class ResponseWorkflow:
@@ -21,16 +27,28 @@ class ResponseWorkflow:
         self.engine, self.executor, self.bot = engine, executor, bot
         self.store, self.audit, self.settings = executor.store, executor.audit, executor.settings
         self.reconciler = Reconciler(executor)
-        self.store.conn.execute(_SCHEMA)
+        self.llm_note = ""  # set when the whole run uses the offline fake
+        for sql in _SCHEMA:
+            self.store.conn.execute(sql)
 
     async def propose(self, bundle: EvidenceBundle, outcome: TriageOutcome) -> tuple[StoredAction | None, list[str]]:
-        """Turn a validated triage into a pending approval, if and only if the policy would allow it now."""
+        """Turn a validated triage into a pending approval, if and only if the policy would allow it now.
+        Safe to repeat for the same bundle after a crash."""
         triage = outcome.triage
+        note = FALLBACK_NOTE if outcome.status == "fallback" else self.llm_note
+        linked = self.store.conn.execute(
+            "SELECT action_id FROM action_alerts WHERE bundle_id = ?", (bundle.bundle_id,)
+        ).fetchone()
+        if linked is not None:
+            action = self.store.get(str(linked["action_id"]))
+            assert action is not None
+            await self._announce(action, bundle, outcome, note)
+            return action, []
         if triage is None:  # TC15: invalid AI output is never forwarded
             return None, ["triage failed"]
         rr = triage.recommended_response
         if rr.action != "propose_contain_ip":
-            await self.bot.notify(bundle, triage, None, outcome.citations)
+            await self.bot.notify(bundle, triage, None, outcome.citations, note=note)
             return None, []
         label = triage.attack_hypothesis.label
         policy = self.engine.policy_for(label)
@@ -48,7 +66,7 @@ class ResponseWorkflow:
             reasons = self.engine.evaluate(policy.policy_id, bundle, request)
         if reasons or policy is None:
             self.audit.append("proposal_denied", {"alert_id": bundle.alert.internal_id, "reasons": reasons})
-            await self.bot.notify(bundle, triage, None, outcome.citations, reasons)
+            await self.bot.notify(bundle, triage, None, outcome.citations, reasons, note=note)
             return None, reasons
         action, created = self.store.create_pending(
             target_host_id=str(request.target_host_id),
@@ -63,20 +81,24 @@ class ResponseWorkflow:
             now=self.engine.clock(),
             dry_run=not self.executor.live,  # what the approver is shown
         )
-        if not created:  # many alerts from one attacker must not become many approvals
-            self.audit.append(
-                "proposal_merged", {"alert_id": bundle.alert.internal_id, "action_id": action.action_id}
-            )
-            await self.bot.progress(action.action_id, f"➕ {bundle.alert.internal_id[:16]} (cùng nguồn)")
-            return action, []
         self.store.conn.execute(
-            "INSERT INTO action_bundles VALUES (?, ?)", (action.action_id, bundle.model_dump_json())
+            "INSERT OR IGNORE INTO action_alerts VALUES (?, ?)", (bundle.bundle_id, action.action_id)
         )
-        self.audit.append(
-            "action_pending", {"action_id": action.action_id, "alert_id": bundle.alert.internal_id}
-        )
-        await self.bot.notify(bundle, triage, action, outcome.citations)
+        event = "action_pending" if created else "proposal_merged"
+        self.audit.append(event, {"alert_id": bundle.alert.internal_id, "action_id": action.action_id})
+        await self._announce(action, bundle, outcome, note)
         return action, []
+
+    async def _announce(self, action: StoredAction, bundle: EvidenceBundle, outcome: TriageOutcome, note: str) -> None:
+        """First alert of an action: store its evidence and ask for approval. Later ones: one extra line."""
+        if action.evidence_bundle_id != bundle.bundle_id:  # many alerts from one attacker, one approval
+            await self.bot.progress(action.action_id, f"➕ {bundle.alert.internal_id[:16]} (cùng nguồn)")
+            return
+        self.store.conn.execute(
+            "INSERT OR IGNORE INTO action_bundles VALUES (?, ?)", (action.action_id, bundle.model_dump_json())
+        )
+        if action.state == ActionState.PENDING and outcome.triage is not None:
+            await self.bot.notify(bundle, outcome.triage, action, outcome.citations, note=note)
 
     async def on_approved(self, action_id: str) -> StoredAction | None:
         """Policy re-check on the stored evidence, then execution, with each step reported to the thread."""
@@ -105,6 +127,15 @@ class ResponseWorkflow:
         await self._report([a.action_id for a in changed])
         return changed
 
+    async def sync_reports(self) -> None:
+        """Report any state change that was committed but not yet announced (e.g. power cut in between)."""
+        rows = self.store.conn.execute(
+            "SELECT a.action_id FROM actions a LEFT JOIN action_reports r ON r.action_id = a.action_id "
+            "WHERE a.state != ? AND (r.state IS NULL OR r.state != a.state)",
+            (ActionState.PENDING.value,),
+        ).fetchall()
+        await self._report([str(r[0]) for r in rows])
+
     async def _report(self, action_ids: Sequence[str]) -> None:
         for action_id in action_ids:
             a = self.store.get(action_id)
@@ -114,3 +145,10 @@ class ResponseWorkflow:
             until = f" → {a.expires_at:%H:%M:%S} UTC" if a.expires_at and a.state == ActionState.ACTIVE else ""
             error = f" ({a.last_error[:200]})" if a.last_error else ""
             await self.bot.progress(action_id, f"⚙️ {mode}state={a.state.value}{until}{error}")
+            if a.state == ActionState.NEEDS_REVIEW:
+                await self.bot.notice(
+                    f"review:{action_id}",
+                    f"🆘 {action_id}: needs_review, cần người xử lý. "
+                    f"Máy {a.target_host_id}, IP {a.block_src_ip}.{error}",
+                )
+            self.store.conn.execute("INSERT OR REPLACE INTO action_reports VALUES (?, ?)", (action_id, a.state.value))

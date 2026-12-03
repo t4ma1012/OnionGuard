@@ -2,33 +2,45 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Awaitable, Callable, Sequence
+
+import structlog
 
 from soar.common.models import ActionState, EvidenceBundle, Triage
 from soar.response.state_store import StoredAction
 from soar.telegram import render
-from soar.telegram.api import Button, TelegramClient
+from soar.telegram.api import Button, TelegramClient, TelegramError
 from soar.telegram.callbacks import DECISION_OPS, OPS, CallbackResult, CallbackService, CallbackUpdate
 
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS tg_context (action_id TEXT PRIMARY KEY, bundle TEXT NOT NULL, "
     "triage TEXT NOT NULL, citations TEXT NOT NULL)",
+    # Outbox: one message per (thread, chat). message_id 0 = never sent; dirty = text not yet on Telegram.
     "CREATE TABLE IF NOT EXISTS tg_threads (action_id TEXT NOT NULL, chat_id INTEGER NOT NULL, "
-    "message_id INTEGER NOT NULL, text TEXT NOT NULL, buttons TEXT NOT NULL, PRIMARY KEY (action_id, chat_id))",
+    "message_id INTEGER NOT NULL, text TEXT NOT NULL, buttons TEXT NOT NULL, dirty INTEGER NOT NULL, "
+    "PRIMARY KEY (action_id, chat_id))",
 )
+_LOGGER = structlog.get_logger(__name__)
 
 
 class SocBot:
+    """Every notification is stored before it is sent. With ``inline=False`` sending is left to ``flush``
+    in a separate loop, so an unreachable Telegram never delays execution or rollback."""
+
     def __init__(
         self,
         client: TelegramClient,
         callbacks: CallbackService,
         on_approved: Callable[[str], Awaitable[None]],
         lang: str = "vi",
+        inline: bool = True,
     ) -> None:
         self.client, self.callbacks, self.on_approved, self.lang = client, callbacks, on_approved, lang
+        self.inline = inline
         self.store = callbacks.store
+        self._flushing = asyncio.Lock()
         for sql in _SCHEMA:
             self.store.conn.execute(sql)
 
@@ -39,44 +51,92 @@ class SocBot:
         action: StoredAction | None,
         citations: Sequence[dict[str, str]] = (),
         reasons: Sequence[str] = (),
+        note: str = "",
     ) -> None:
-        """Send the alert to every configured analyst; buttons only when there is a pending action."""
+        """Send the alert to every configured analyst; buttons only when there is a pending action.
+        Calling it again for the same action or bundle sends nothing new."""
         body = render.alert_message(bundle, triage, action, reasons, self.lang)
+        if note:
+            body = f"{note}\n{body}"[: render.MESSAGE_MAX]
         if action is not None and triage is not None:
             self.store.conn.execute(
                 "INSERT OR REPLACE INTO tg_context VALUES (?, ?, ?, ?)",
                 (action.action_id, bundle.model_dump_json(), triage.model_dump_json(), json.dumps(list(citations))),
             )
+        key = action.action_id if action is not None else f"info:{bundle.bundle_id}"
+        self._queue(key, body, action)
+        await self._deliver()
+
+    async def notice(self, key: str, body: str) -> None:
+        """A new plain message (it rings the phone, unlike an edit), sent once per *key*."""
+        self._queue(key, body[: render.MESSAGE_MAX], None)
+        await self._deliver()
+
+    def _queue(self, key: str, body: str, action: StoredAction | None) -> None:
         for analyst in self.callbacks.analysts.values():
-            buttons: list[Button] = []
+            if self.store.conn.execute(
+                "SELECT 1 FROM tg_threads WHERE action_id = ? AND chat_id = ?", (key, analyst.chat_id)
+            ).fetchone():
+                continue
+            stored: list[list[str]] = []
             if action is not None:
                 tokens = self.callbacks.issue(action, analyst.chat_id, OPS)
-                buttons = [Button(render.text(op, self.lang), tokens[op]) for op in OPS]
-            message_id = await self.client.send_message(analyst.chat_id, body, buttons)
-            if action is not None:
-                stored = json.dumps([[op, b.label, b.callback_data] for op, b in zip(OPS, buttons, strict=True)])
-                self.store.conn.execute(
-                    "INSERT OR REPLACE INTO tg_threads VALUES (?, ?, ?, ?, ?)",
-                    (action.action_id, analyst.chat_id, message_id, body, stored),
-                )
+                stored = [[op, render.text(op, self.lang), tokens[op]] for op in OPS]
+            self.store.conn.execute(
+                "INSERT INTO tg_threads VALUES (?, ?, 0, ?, ?, 1)", (key, analyst.chat_id, body, json.dumps(stored))
+            )
 
     async def progress(self, action_id: str, line: str) -> None:
         """Append one lifecycle line to the same message in every analyst chat (spec §9.4)."""
-        action = self.store.get(action_id)
-        decided = action is None or action.state != ActionState.PENDING
         rows = self.store.conn.execute("SELECT * FROM tg_threads WHERE action_id = ?", (action_id,)).fetchall()
         for row in rows:
+            if line in str(row["text"]).split("\n"):
+                continue  # replay after a restart
             body = f"{row['text']}\n{line}"[-render.MESSAGE_MAX :]
-            buttons = [
-                Button(label, data)
-                for op, label, data in json.loads(row["buttons"])
-                if not (decided and op in DECISION_OPS)
-            ]
             self.store.conn.execute(
-                "UPDATE tg_threads SET text = ? WHERE action_id = ? AND chat_id = ?",
+                "UPDATE tg_threads SET text = ?, dirty = 1 WHERE action_id = ? AND chat_id = ?",
                 (body, action_id, row["chat_id"]),
             )
-            await self.client.edit_message(int(row["chat_id"]), int(row["message_id"]), body, buttons)
+        await self._deliver()
+
+    async def _deliver(self) -> None:
+        if self.inline:
+            await self.flush()
+
+    async def flush(self) -> int:
+        """Send or edit everything still undelivered; return how many failed (they stay queued).
+
+        A crash between Telegram accepting a message and our recording it can repeat that message.
+        """
+        failed = 0
+        async with self._flushing:
+            rows = self.store.conn.execute("SELECT * FROM tg_threads WHERE dirty = 1 ORDER BY rowid").fetchall()
+            for row in rows:
+                key, chat_id, body = str(row["action_id"]), int(row["chat_id"]), str(row["text"])
+                if chat_id not in {a.chat_id for a in self.callbacks.analysts.values()}:
+                    continue  # no longer an analyst: nothing more is sent there
+                action = self.store.get(key)
+                decided = action is None or action.state != ActionState.PENDING
+                buttons = [
+                    Button(label, data)
+                    for op, label, data in json.loads(row["buttons"])
+                    if not (decided and op in DECISION_OPS)
+                ]
+                message_id = int(row["message_id"])
+                try:
+                    if message_id == 0:
+                        message_id = await self.client.send_message(chat_id, body, buttons)
+                    else:
+                        await self.client.edit_message(chat_id, message_id, body, buttons)
+                except TelegramError as exc:
+                    failed += 1
+                    _LOGGER.warning("telegram_delivery_failed", chat_id=chat_id, error=str(exc))
+                    continue
+                self.store.conn.execute(
+                    "UPDATE tg_threads SET message_id = ?, dirty = (text != ?) WHERE action_id = ? AND chat_id = ?",
+                    (message_id, body, key, chat_id),
+                )
+        return failed
 
     async def handle_callback(self, update: CallbackUpdate) -> CallbackResult:
         r = self.callbacks.handle(update)

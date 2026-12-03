@@ -50,6 +50,10 @@ evidence_max_items_per_type: 50
 evidence_before_seconds: 300
 evidence_after_seconds: 60
 pcap_max_bytes: 2048
+actions_db: "data/actions.db"
+analysts_path: "config/analysts.yaml"
+poll_interval_seconds: 15
+alert_max_age_seconds: 21600  # alert cũ hơn 6 giờ chỉ ghi audit, không hỏi duyệt (0 = không giới hạn)
 lab_cidr: "10.10.10.0/24"
 mgmt_cidr: "10.10.1.0/24"
 inventory:

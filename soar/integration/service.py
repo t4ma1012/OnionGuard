@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -15,6 +15,7 @@ from soar.common.compat import UTC
 from soar.common.crypto import canonical_json
 from soar.common.db import connect, transaction
 from soar.common.models import EvidenceBundle, NormalizedAlert
+from soar.integration.adapter_a_file import FileEveZeekAdapter
 from soar.integration.base import IAlertSource
 from soar.integration.evidence import EvidenceBuilder
 
@@ -104,6 +105,26 @@ class IntegrationService:
 
         self._queued_bundle_ids: set[str] = set()
         self._reload_unforwarded_sync()
+        # A file adapter sharing this database stores alerts in the transaction that marks them read.
+        if isinstance(source, FileEveZeekAdapter) and source.db_conn is self._conn:
+            source.on_commit = self._persist_pending
+
+    def _persist_pending(self, alerts: Sequence[NormalizedAlert]) -> None:
+        """Durably queue *alerts* (idempotent). The caller holds the transaction."""
+        for alert in alerts:
+            delay = 0 if alert.source == "zeek" else self._zeek_delay_seconds
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO pending_alerts (alert_id, ready_at, alert_json, enqueued_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    alert.internal_id,
+                    alert.event_time.timestamp() + delay,
+                    canonical_json(alert.model_dump(mode="json")),
+                    self._clock().isoformat(),
+                ),
+            )
 
     def _reload_unforwarded_sync(self) -> int:
         rows = self._conn.execute(

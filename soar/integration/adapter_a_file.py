@@ -151,6 +151,16 @@ class FileEveZeekAdapter(IAlertSource):
         self._backfill_since = backfill_since  # cleared once a catch-up has completed
         # Alerts already marked seen during the current poll: they must be returned even if the poll fails later.
         self._committed: list[NormalizedAlert] = []
+        # Called inside the same transaction that marks alerts as read, so a power cut cannot lose them.
+        self.on_commit: Callable[[Sequence[NormalizedAlert]], None] | None = None
+
+    @property
+    def db_conn(self) -> sqlite3.Connection:
+        return self._checkpoint.conn
+
+    def _persist(self, alerts: Sequence[NormalizedAlert]) -> None:
+        if self.on_commit is not None and alerts:
+            self.on_commit(alerts)
 
     def _now_utc(self) -> datetime:
         now_dt = self._clock()
@@ -362,6 +372,7 @@ class FileEveZeekAdapter(IAlertSource):
         conn = self._checkpoint.conn
         dedup_shared = getattr(self._dedup, "_conn", None) is conn
         with transaction(conn):
+            self._persist(alerts)
             if dedup_entries and dedup_shared:
                 self._dedup.mark_seen_many(dedup_entries)
             saved = self._checkpoint.set(
@@ -1223,7 +1234,9 @@ class FileEveZeekAdapter(IAlertSource):
                 finfo.path, _extract_zeek_lines(data, 0)
             )
             wanted = [(a, d) for a, d in zip(file_alerts, file_dedup, strict=True) if d[1] >= since_ts]
-            self._dedup.mark_seen_many([d for _, d in wanted])
+            with _maybe_transaction(self._checkpoint.conn):
+                self._persist([a for a, _ in wanted])
+                self._dedup.mark_seen_many([d for _, d in wanted])
             self._committed.extend(a for a, _ in wanted)
             alerts.extend(a for a, _ in wanted)
             files.append(finfo.path)
@@ -1377,6 +1390,7 @@ class FileEveZeekAdapter(IAlertSource):
                             h_alert.community_id or h_alert.flow_id,
                         )
                         if self._dedup.check_and_add(h_key, seen_at=h_alert.event_time):
+                            self._persist([h_alert])
                             alerts.append(h_alert)
             else:
                 for h_alert in self._heuristics.flush_closed(now=now_dt):
@@ -1387,6 +1401,7 @@ class FileEveZeekAdapter(IAlertSource):
                         h_alert.community_id or h_alert.flow_id,
                     )
                     if self._dedup.check_and_add(h_key, seen_at=h_alert.event_time):
+                        self._persist([h_alert])
                         alerts.append(h_alert)
         except _TransportExhaustedError as exc:
             self._audit.append(

@@ -39,6 +39,9 @@ _ENV_OVERRIDABLE_FIELDS: tuple[str, ...] = (
     "llm_timeout_seconds",
     "llm_api_key_env",
     "llm_max_tokens",
+    "actions_db",
+    "analysts_path",
+    "alert_max_age_seconds",
 )
 
 
@@ -99,6 +102,11 @@ class Settings(BaseModel):
     pcap_max_bytes: int = Field(default=2048, gt=0)
     # Phase 5/6. Real execution is NOT a setting: only the SOAR_EXECUTOR_LIVE=1 environment flag enables it.
     approval_ttl_seconds: int = Field(default=900, gt=0, le=3600)
+    # soar.app. Actions live in their own database so log ingestion never blocks approval or rollback.
+    actions_db: str = "data/actions.db"
+    analysts_path: str = "config/analysts.yaml"
+    poll_interval_seconds: float = Field(default=15.0, gt=0.0)
+    alert_max_age_seconds: int = Field(default=21600, ge=0)  # older alerts are only audited; 0 = no limit
     policies_dir: str = "config/policies"
     exec_ssh_user: str = "soar-exec"
     exec_ssh_key_path: str = "/etc/soar/keys/soar_exec"
