@@ -165,7 +165,11 @@ class App:
         engine = PolicyEngine(settings, load_policies(settings.policies_dir), hmac_key, self.audit, clock=clock)
         callbacks = CallbackService(store, analysts.analysts, self.audit, clock=clock)
         token = env.get(TOKEN_ENV, "").strip()
-        self.api = BotApiClient(token, transport=telegram_http) if token else None
+        self.api: BotApiClient | None = None
+        try:  # a bad token must not stop the service: rollbacks still have to run
+            self.api = BotApiClient(token, transport=telegram_http) if token else None
+        except TelegramError as exc:
+            _LOGGER.error("telegram_disabled", error=str(exc))
         client: TelegramClient = self.api if self.api is not None else NoTelegram()
         self.wake = asyncio.Event()  # an approval arrived
         self.outbox = asyncio.Event()
@@ -220,10 +224,10 @@ class App:
         await self.flow.propose(bundle, outcome)
 
     async def act_once(self) -> None:
-        """Execute approvals, expire and roll back, announce what changed."""
+        """Expire and roll back first (never held up by a new execution), then execute approvals."""
         self.wake.clear()
-        await self.flow.process_approved()
         await self.flow.reconcile()
+        await self.flow.process_approved()
         await self.flow.sync_reports()
         self.outbox.set()
 
@@ -289,11 +293,9 @@ class App:
                 _LOGGER.warning("loop_error", loop=name, error=f"{type(exc).__name__}: {exc}"[:300])
                 if failures == 1:  # one audit line per outage, not one per retry
                     self.audit.append("app_loop_error", {"loop": name, "error": type(exc).__name__})
-            if failures:
-                await asyncio.sleep(min(60.0, interval * 2 ** min(failures - 1, 6)))
-            else:
-                with suppress(asyncio.TimeoutError):  # builtin TimeoutError only aliases it from 3.11
-                    await asyncio.wait_for((wake or stop).wait(), interval)
+            delay = min(60.0, interval * 2 ** min(failures - 1, 6)) if failures else interval
+            with suppress(asyncio.TimeoutError):  # builtin TimeoutError only aliases it from 3.11
+                await asyncio.wait_for((wake or stop).wait(), delay)  # new work cuts a back-off short
 
     async def close(self) -> None:
         self.service.close()

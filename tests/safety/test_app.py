@@ -242,6 +242,32 @@ async def test_without_a_token_nothing_is_lost(tmp_path: Path) -> None:
     assert one_action_one_request(rig).state == ActionState.PENDING
 
 
+async def test_a_malformed_token_disables_telegram_but_not_the_service(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    rig.env = {"TELEGRAM_BOT_TOKEN": "pasted wrong"}
+    app = rig.start()
+    assert app.api is None
+    await rig.cycle()
+    assert rig.actions()[0].state == ActionState.PENDING
+
+
+async def test_a_failing_execution_does_not_hold_up_rollbacks(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, live=True)
+    app = rig.start()
+    await rig.cycle()
+    rig.press()
+    await rig.cycle()
+    rig.clock.now += timedelta(minutes=31)
+
+    async def broken() -> None:
+        raise RuntimeError("bad approval")
+
+    app.flow.process_approved = broken  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError):
+        await app.act_once()
+    assert rig.actions()[0].state == ActionState.ROLLED_BACK
+
+
 async def test_old_alerts_are_audited_not_proposed(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
     rig.clock.now = BASE + timedelta(hours=12)

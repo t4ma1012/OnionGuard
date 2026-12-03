@@ -6,6 +6,8 @@ the second delivery harmless.
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from typing import Any
 
 from soar.common.audit import AuditLog
@@ -14,7 +16,12 @@ from soar.telegram.bot import SocBot
 from soar.telegram.bot_api import BotApiClient
 from soar.telegram.callbacks import CallbackUpdate
 
-_SCHEMA = "CREATE TABLE IF NOT EXISTS tg_offset (id INTEGER PRIMARY KEY CHECK (id = 1), next INTEGER NOT NULL)"
+_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS tg_offset "
+    "(id INTEGER PRIMARY KEY CHECK (id = 1), next INTEGER NOT NULL, saved_at REAL NOT NULL)"
+)
+# After a week without updates Telegram restarts update_id at a random number: forget an old offset.
+_OFFSET_MAX_AGE = 6 * 86400
 
 
 def _int(value: object) -> int:
@@ -22,26 +29,28 @@ def _int(value: object) -> int:
 
 
 class UpdatePoller:
-    def __init__(self, api: BotApiClient, bot: SocBot, audit: AuditLog) -> None:
-        self.api, self.bot, self.audit = api, bot, audit
+    def __init__(
+        self, api: BotApiClient, bot: SocBot, audit: AuditLog, clock: Callable[[], float] = time.time
+    ) -> None:
+        self.api, self.bot, self.audit, self.clock = api, bot, audit, clock
         self.conn = bot.store.conn
         self.conn.execute(_SCHEMA)
 
     def offset(self) -> int:
-        row = self.conn.execute("SELECT next FROM tg_offset WHERE id = 1").fetchone()
-        return 0 if row is None else int(row[0])
+        row = self.conn.execute("SELECT next, saved_at FROM tg_offset WHERE id = 1").fetchone()
+        return 0 if row is None or self.clock() - float(row[1]) > _OFFSET_MAX_AGE else int(row[0])
 
     async def run_once(self, timeout: int = 25) -> int:
         updates = await self.api.get_updates(self.offset(), timeout)
         for update in updates:
             update_id = update.get("update_id")
-            if not isinstance(update_id, int) or update_id < self.offset():
+            if not isinstance(update_id, int):
                 continue
             try:
                 await self._handle(update)
             except Exception as exc:  # one broken update must not block every later one
                 self.audit.append("telegram_update_error", {"update_id": update_id, "error": type(exc).__name__})
-            self.conn.execute("INSERT OR REPLACE INTO tg_offset VALUES (1, ?)", (update_id + 1,))
+            self.conn.execute("INSERT OR REPLACE INTO tg_offset VALUES (1, ?, ?)", (update_id + 1, self.clock()))
         return len(updates)
 
     async def _handle(self, update: dict[str, Any]) -> None:

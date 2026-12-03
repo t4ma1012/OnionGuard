@@ -78,6 +78,21 @@ async def test_analyst_approves_once_and_offset_survives_restart(tmp_path: Path)
     assert "Yêu cầu này đã được xử lý" in server.sent(SENIOR.chat_id)[-1]
 
 
+async def test_offset_is_forgotten_after_a_week_without_updates(tmp_path: Path) -> None:
+    env, server, bot, _, queued, action_id = await setup(tmp_path)
+    now = [1000.0]
+    poller = UpdatePoller(client(server), bot, env.audit, clock=lambda: now[0])
+    server.press("cbk_unknown", SENIOR.user_id)
+    await poller.run_once(0)
+    assert poller.offset() == server.next_update + 1
+    now[0] += 7 * 86400
+    server.updates.clear()
+    server.next_update = 5  # Telegram picked a lower random id
+    server.press(server.button(1, APPROVE), SENIOR.user_id)
+    await poller.run_once(0)
+    assert queued == [action_id] and poller.offset() == 7
+
+
 async def test_press_from_a_group_is_denied_and_nothing_is_posted_there(tmp_path: Path) -> None:
     env, server, _, poller, queued, action_id = await setup(tmp_path)
     server.press(server.button(1, APPROVE), SENIOR.user_id, chat_id=-100200, chat_type="supergroup")
