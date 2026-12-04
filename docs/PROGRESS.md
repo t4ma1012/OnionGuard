@@ -1,5 +1,7 @@
 # Tiến độ (mới nhất ở trên)
 ngày giờ | task | ai làm | kết quả | file
+2026-12-04 08:29 | Dot 9: hydra thuc tren Kali sau khi sua RAG, doi chieu audit | nguoi dung (tan cong) + Claude (doc audit) | dat: label=brute-force-ftp, action=none, kb_citations chi KB-FTP-BRUTE (khong con UC02), AI tu ha MITRE thieu can cu | docs/BAO_CAO_VM5_THAT.md (Dot 9)
+2026-12-04 08:18 | Chep commit 7868315 (sua ro ri RAG) vao /opt/soar/app, chay lai user_run_vm5.sh | Claude + nguoi dung (sudo) | dat: sha256 khop, dich vu active DRY-RUN, nap 29 doan KB khong bi chan, audit hop le; cho chay Dot 9 | /opt/soar/app, scripts/install_soar_app.md
 2026-12-04 03:55 | Sua ro ri dap an trong RAG (bo UC01-07, them docs/kb/attack_indicators.md, _LEAK_RE quet tu dong) | Claude | dat: 473 test, ruff/mypy sach; danh dau Dot 8 khong dung lam bang chung | soar/rag/store.py, config/rag_sources.yaml, docs/kb/attack_indicators.md, docs/RAG_EVAL.md
 2026-12-04 03:30 | Đối chiếu đợt tấn công bước B với Groq; phát hiện kho RAG chứa đáp án UC | Người dùng chạy; Claude kiểm (chỉ đọc) | đạt DRY-RUN: 8 cảnh báo gộp 1, AI 4 s, Duyệt và Gỡ chặn chạy; chờ CAU_HOI 35 | docs/BAO_CAO_VM5_THAT.md, docs/OPEN_ITEMS.md
 2026-12-04 03:02 | Review diff, sửa 3 lỗi (lượt sửa AI bị 429 làm mất cảnh báo, ...); chép VM5 | Claude + Gemini:hydrogen/high (review); Codex lỗi đăng nhập | đạt: 467 test WSL + VM5, ruff, mypy; commit 7904ac9 | soar/ai/triage.py, soar/smoke_live.py, scripts/user_fix_egress.sh, docs/critiques/review-cuoi-gemini-2026-12-04.md

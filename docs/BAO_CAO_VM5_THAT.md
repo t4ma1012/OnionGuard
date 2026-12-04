@@ -1,5 +1,27 @@
 # Chạy thật trên VM5 — 2026-12-03
 
+## Đợt 9 (2026-12-04, ~08:22–08:28 UTC = 15:22–15:28 giờ VN): kho RAG đã sửa — số liệu đầu tiên dùng được cho báo cáo
+
+Sau khi sửa rò rỉ đáp án (D43) và khởi động lại dịch vụ với code `7868315` (xem "Đã sửa (D43)" dưới), bạn chạy lại
+`hydra` trên Kali nhằm `10.10.10.20:21` lúc khoảng 08:25–08:29 UTC. Đối chiếu `audit.jsonl` trên VM5 (chỉ đọc,
+`sudo -u soar`):
+
+| Việc | Số liệu thật (từ audit) |
+|---|---|
+| Alert gốc | sid Suricata 2002383, 8 alert `evt-fe2cd4bb...` .. `evt-cf3f5562...` gộp vào 1 bundle (`alert_deferred` 01:22:29–01:22:44 UTC, chờ `zeek_delay_seconds=300`) |
+| `bundle_built` | 01:27:46 UTC, `ev-bundle-57d47992...`, `item_count=5`, `merged_alerts=8` |
+| `triage_ok` | 01:27:49 UTC — `label=brute-force-ftp`, **`action=none`** (không đề xuất chặn), `attempts=1` |
+| Trích dẫn RAG thật dùng | **chỉ** `kb:docs/kb/attack_indicators.md#L15-L22` (mục KB-FTP-BRUTE, chỉ dấu hiệu — không còn trích UC02 ghi sẵn kết luận như Đợt 8) |
+| Cảnh báo tự nhận | `warnings: ["mitre_downgraded: included=true without valid technique_id/basis item"]` — validator tự hạ phần MITRE AI định đưa vào vì chưa đủ căn cứ trong bundle |
+| LLM | `openai/gpt-oss-20b` (Groq), `input_tokens=4294`, `output_tokens=1150`, `latency_ms≈2896` |
+| Vì sao không đề xuất hành động | bundle thiếu `zeek_ftp_log` (`no_records_in_window`) và PCAP (`no_pcap`) — AI tự nêu thiếu gì trong tin Telegram, không liều đề xuất chặn khi bằng chứng chưa đủ |
+
+**Ý nghĩa cho báo cáo:** khác Đợt 8 (AI trích đúng đoạn UC02 đã ghi sẵn nhãn + hành động), lần này AI chỉ có trong RAG
+một đoạn thuần dấu hiệu/kiểm tra, **tự suy ra** nhãn `brute-force-ftp` từ bằng chứng Suricata + Zeek, và tự thận
+trọng không đề xuất hành động khi thiếu bằng chứng — đây là bằng chứng đầu tiên cho thấy pipeline phân tích được,
+không chỉ chép lại đáp án có sẵn. Chưa có sự kiện `telegram_sent` riêng trong audit (gửi tin không được ghi audit
+tách biệt); nội dung tin đã được bạn xác nhận bằng mắt qua Telegram (dán lại cho Claude), khớp đúng `triage_ok`.
+
 ## Đợt 6 (22:55–23:15 giờ VN): đổi model, gộp cảnh báo, nghỉ khi quá tải — mới nhất
 
 Bạn trả lời câu 31, 32. Claude chỉ dùng `sudo -u soar` trên VM5; không SSH máy khác, không bật `SOAR_EXECUTOR_LIVE`.
@@ -307,4 +329,7 @@ hay độ tin cậy). Thêm `_LEAK_RE` trong `soar/rag/store.py`: mọi đoạn 
 nạp bị từ chối (lỗi rõ, nêu đúng file/dòng) nếu khớp — để sau này ai thêm tài liệu RAG mới mà lặp lỗi này
 cũng bị chặn ngay, không phải tự nhớ. `docs/RAG_EVAL.md` đo lại: Precision@3 0.96 (trước 1.00, vì câu hỏi
 đổi theo tài liệu mới), 2/2 truy vấn ngoài phạm vi trả rỗng đúng (trước 1/2). 473 test đạt, ruff/mypy
-sạch. **Chưa chạy lại bước B** với kho mới — đợt đo đó (Đợt 9) mới có giá trị làm bằng chứng cho báo cáo.
+sạch. Đã chép `7868315` vào `/opt/soar/app` (sha256 khớp) và chạy lại `user_run_vm5.sh` lúc 08:18 UTC: dịch vụ
+`active`, không tự khởi động lại, dòng khởi động `LLM=openai_compat:openai/gpt-oss-20b; Telegram=on;
+executor=DRY-RUN`, nạp kho RAG mới (`load_knowledge_base()` → 29 đoạn, không bị `_LEAK_RE` chặn), chuỗi
+audit hợp lệ. **Chưa chạy lại bước B** với kho mới — đợt đo đó (Đợt 9) mới có giá trị làm bằng chứng cho báo cáo.
