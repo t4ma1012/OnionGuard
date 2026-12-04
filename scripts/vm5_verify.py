@@ -78,7 +78,10 @@ print("trung trong DB:", {k: v for k, v in db_alerts.items() if v > so_alerts.ge
 
 ftp = [r for _, r in so_conns.values() if r.get("id.orig_h") == "10.10.10.10" and r.get("id.resp_p") == 21]
 print("== conn.log tu", SINCE)
-print("SO uid:", len(so_conns), "| DB dong:", sum(db_uids.values()), "| DB uid:", len(db_uids), "| dong hong tren SO:", bad_lines)
+print(
+    "SO uid:", len(so_conns), "| DB dong:", sum(db_uids.values()),
+    "| DB uid:", len(db_uids), "| dong hong tren SO:", bad_lines,
+)
 print("ket noi 10.10.10.10 -> :21 tren SO:", len(ftp))
 missing = collections.Counter(so_conns[u][0] for u in set(so_conns) - set(db_uids))
 print("mat theo file:", dict(missing))
