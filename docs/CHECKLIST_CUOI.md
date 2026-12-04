@@ -16,6 +16,8 @@ Code mới đã được Claude chép sẵn vào `/opt/soar/app`, `~/soar-deploy
      cài unit mới, bật cùng máy, khởi động lại, tự kiểm tra (phải ra `KẾT QUẢ: đạt`).
      Mục 10 hỏi Gemini và Telegram xem có nhận khóa không; dòng `CHƯA xác minh được khóa` nghĩa là mạng hoặc máy chủ
      bận, chạy lại sau.
+   - Lệnh gốc script tự chạy (chỉ để đối chiếu nếu bước trên báo lỗi, KHÔNG cần gõ tay):
+     `chown -R root:soar /opt/soar/app && chmod -R u=rwX,g=rX,o= /opt/soar/app`.
 3. Nhắn Claude: `đã chạy user_run_vm5` và dán dòng `KẾT QUẢ`.
    - Vì sao: Claude kiểm tra log và audit trước khi bạn tấn công thử.
 
@@ -62,7 +64,43 @@ Thay `<user-VIC>` bằng tên đăng nhập của bạn trên VIC.
 7. Trên VM5: `sudo -u soar ssh -i /etc/soar/keys/soar_exec -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/soar/known_hosts soar-exec@10.10.1.20 id; echo "rc=$?"`
    - Vì sao: key phải **không** chạy được lệnh khác; mong đợi `lenh khong duoc phep`, `rc=2`.
 
-## D. Gỡ (khi cần)
+## D. Dọn rác trước khi quay (trên VM5)
+
+1. `sudo -u soar rm -rf ~t4ma/soar-deploy` (hoặc `sudo rm -rf` nếu quyền `soar` không đủ xóa — bản chép
+   tạm này chứa `survey.txt` có dòng log SO, đã chốt xóa ở CAU_HOI 14).
+   - Vì sao: log sạch trước khi quay; code thật đã nằm ở `/opt/soar/app`, không cần bản chép này nữa.
+2. `rm -f /tmp/ftp-sai.txt /tmp/vic.host /tmp/uc0*.* /tmp/uc0*_response.html` (xoá nếu còn sót từ các lần
+   thử checklist/UC trước; lệnh không báo lỗi nếu file không tồn tại).
+   - Vì sao: dọn file tạm dùng để thử, không phải bằng chứng cần giữ.
+3. `ls -la ~ /tmp` — nếu thấy file/thư mục lạ khác không nằm trong 2 bước trên, dán cho Claude trước khi
+   xóa (không tự đoán xóa thêm).
+   - Vì sao: tránh xóa nhầm thứ gì đó bạn đang cần mà Claude không biết.
+
+## E. (Tuỳ chọn) Bật chế độ chặn THẬT — chỉ khi muốn quay cảnh tự gỡ chặn thật của UC02/UC05
+
+Rủi ro thật: Kali sẽ bị chặn thật trên VIC trong 15-30 phút. Xem `docs/HUONG_DAN_QUAY_USECASE.md` mục
+"Quay cảnh tự gỡ chặn" trước khi làm bước này — cách an toàn hơn là bấm ↩️ Gỡ chặn tay ở chế độ DRY-RUN.
+
+1. Trong VMware: chụp snapshot VIC (nếu chưa chụp ở mục C.0) và VM5.
+   - Vì sao: bước này áp iptables thật trên VIC qua SSH.
+2. `sudo systemctl edit soar-app`, dán đúng nội dung:
+   ```ini
+   [Service]
+   UnsetEnvironment=
+   UnsetEnvironment=SOAR_LLM_PROVIDER SOAR_LLM_BASE_URL SOAR_LLM_API_KEY_ENV SOAR_SO_HOST SOAR_ANALYSTS_PATH
+   Environment=SOAR_EXECUTOR_LIVE=1
+   ```
+   - Vì sao: unit mặc định luôn `UnsetEnvironment=SOAR_EXECUTOR_LIVE` để không ai bật LIVE nhầm qua
+     `secrets.env` (xem `scripts/soar-app.service`); đây là cách duy nhất được thiết kế để bật thật.
+3. `sudo systemctl restart soar-app && sudo journalctl -u soar-app -n 5 --no-pager`
+   - Vì sao: phải thấy dòng khởi động có `executor=LIVE`; nếu vẫn `DRY-RUN` thì bước 2 chưa đúng.
+4. Tấn công UC02/UC05 (xem `HUONG_DAN_QUAY_USECASE.md`), bấm Duyệt, **không** bấm Gỡ chặn tay, đợi đúng
+   15 phút (UC05) hoặc 30 phút (UC02) để quay lúc hệ thống tự gỡ.
+   - Vì sao: đây chính là cảnh cần quay — `rollback: auto_unblock_on_expiry` trong policy tự chạy.
+5. Xong, trước khi tắt máy: `sudo systemctl revert soar-app && sudo systemctl restart soar-app && sudo journalctl -u soar-app -n 5 --no-pager` (phải thấy lại `DRY-RUN`).
+   - Vì sao: trả hệ thống về an toàn (DRY-RUN) ngay sau khi quay xong, không để LIVE chạy qua đêm.
+
+## F. Gỡ (khi cần)
 
 1. Trên VIC: `sudo bash ~/soar-vic/user_run_vic.sh --uninstall`
    - Vì sao: thu hồi key trước, gỡ rule `SOAR-*`, sudoers, wrapper, tài khoản. Chỉ đụng tài khoản do script tạo;

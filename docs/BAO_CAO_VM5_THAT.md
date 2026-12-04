@@ -1,5 +1,29 @@
 # Chạy thật trên VM5 — 2026-12-03
 
+## Tổng quan 7 use case (chốt 2026-12-04)
+
+| UC | Trạng thái thật trên pipeline này | Ghi chú |
+|---|---|---|
+| UC02 brute-force FTP | **Đã chạy thật** 4 lần (Đợt 7-10), audit xác nhận | DRY-RUN; chưa thử containment thật |
+| UC01, UC03, UC04, UC06, UC07 | **Chưa chạy** | Không có heuristic Zeek riêng (`soar/integration/heuristics.py` chỉ có UC02/UC05) — chỉ có Telegram nếu Suricata tự bắn alert thật, chưa xác nhận rule nào khớp |
+| UC05 DoS/flood | **Chưa chạy** | Có heuristic Zeek (`conn_s0`), nhưng ngưỡng policy `PCY-CONTAIN-DOS` chưa kiểm chứng (`docs/OPEN_ITEMS.md`) |
+
+Chi tiết lệnh, nút bấm, cảnh báo AI có thể sai cho từng UC: `docs/HUONG_DAN_QUAY_USECASE.md`.
+
+**Về review chéo đợt gần nhất (Đợt 9, commit `7868315`..`982bab6`):** chưa có review độc lập từ mô hình
+khác hãng — Codex mất token (`token_revoked`), Gemini/DeepSeek CLI không chạy được ở chế độ không giao
+diện (xem CAU_HOI 34). Đã dùng bản Claude tự viết (`docs/critiques/review-dot9-tu-viet-claude.md`), không
+tìm thấy vi phạm, nhưng đây **không phải review chéo thật** — cần làm lại khi Codex đăng nhập được.
+
+## Đợt 10 (2026-12-04, ~02:06-02:12 UTC): hydra lần nữa, dịch vụ restart giữa lúc chờ — không mất alert
+
+Hydra chạy 02:06:28–02:07:02 UTC. Đối chiếu `audit.jsonl` (qua `sudo grep` do người dùng chạy, Claude chỉ đọc):
+8 `alert_deferred` thật (seq 4029-4032 lúc 02:06:48 + seq 4034-4037 lúc 02:07:03 — không phải 4 như ghi
+vội lúc đầu). Dịch vụ restart lúc 02:09:45 (áp lại quyền `root:soar` theo D44) xảy ra **trước** `ready_at`
+của cả 8 alert (ts+300s ≈ 02:11:48–02:12:03), nên checkpoint DB giữ trạng thái qua restart đúng thiết kế:
+cả 8 alert gộp vào 1 bundle, gửi Telegram đúng `label=brute-force-ftp`, severity LOW, `action=none` (thiếu
+`ftp.log`/PCAP). Kết luận: restart D44 không làm mất hoặc xử lý sai alert đang chờ.
+
 ## Đợt 9 (2026-12-04, ~08:22–08:28 UTC = 15:22–15:28 giờ VN): kho RAG đã sửa — số liệu đầu tiên dùng được cho báo cáo
 
 Sau khi sửa rò rỉ đáp án (D43) và khởi động lại dịch vụ với code `7868315` (xem "Đã sửa (D43)" dưới), bạn chạy lại

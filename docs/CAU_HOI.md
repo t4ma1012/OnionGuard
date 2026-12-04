@@ -9,11 +9,11 @@
 4. ~~Làm tiếp Phase 4 hay xác minh lab trước?~~ Đã có sự thật lab (bản `copy` của build prompt) và đã áp dụng.
 5. ~~`protected_assets` đã đủ chưa?~~ Đã bổ sung theo trả lời của bạn (thêm 192.168.94.x, VIC mgmt, gateway) + lớp 2 cấm cả dải 10.10.1.0/24 và 192.168.94.0/24. Còn thiếu: IP của host Windows trên VMnet10 (nếu có) — cho tôi biết để thêm.
 6. ~~Làm tiếp Phase 4?~~ Bạn đã yêu cầu làm Phase 4–7. (Câu cũ:) **Làm tiếp Phase 4 (RAG)?** Đề xuất: chạy thử UC02 thật trên lab với Phase 2/3 trước (chỉ đọc log, không chặn gì), rồi mới làm Phase 4.
-10. **SO có 12 alert sid 2002383 ngày 12-01, không phải 3** (2 đợt: 18:20 và 18:24, mỗi đợt 6). Đề xuất: coi 12 là đúng; kiểm tra lịch sử lệnh trên Kali xem bạn chạy tấn công mấy lần.
+10. ~~SO có 12 alert sid 2002383~~ Đã chốt 2026-12-04: chấp nhận 12 là đúng, không truy thêm lịch sử lệnh Kali.
 11. **Cho phép gửi diff commit `c120fcb` cho Codex review?** (lần trước bị từ chối quyền). Đề xuất: cho phép, diff chỉ có code, không có key hay log SO.
 12. **Gộp nhánh `vm5-readonly-run` vào `master`?** Đề xuất: gộp sau khi có review ở câu 11; chưa push.
 13. **Vân tay SSH của SO** trong `docs/BAO_CAO_CHAY_THAT.md` mục 1 chưa đối chiếu. Đề xuất: bạn chạy `for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf $f; done` trên console SO và so.
-14. **Xóa `~t4ma/soar-deploy` trên VM5?** (bản chép tạm, `survey.txt` chứa dòng log SO). Đề xuất: xóa.
+14. ~~Xóa `~t4ma/soar-deploy` trên VM5?~~ Đã chốt 2026-12-04: xóa (`sudo -u soar rm -rf ~t4ma/soar-deploy` hoặc tương đương quyền của bạn — bạn tự chạy, xem `docs/CHECKLIST_CUOI.md` mục D).
 15. ~~Làm 3 mảnh code~~ Đã làm theo yêu cầu của bạn. (Câu cũ:) **Làm 3 mảnh code còn thiếu để chạy thật (chọn LLM theo cấu hình, client Telegram thật, Phase 8 `soar/app.py`)?** Đề xuất: làm, vẫn test bằng giả lập. Mặc định nếu chưa trả lời: không làm, FakeLLM/FakeTelegram.
 16. ~~Provider~~ Đã chốt Gemini, xem câu 21. (Câu cũ:) **Provider và model LLM?** Đề xuất: OpenAI-compatible (`OPENAI_API_KEY`), bạn chọn tên model. Mặc định: FakeLLM, không gửi gì ra ngoài.
 17. **Chấp nhận việc ai giữ key `soar-exec` gọi thẳng được wrapper?** Đề xuất: chấp nhận cho lab, key chỉ user `soar` đọc. Mặc định: chưa cài key trên VIC.
@@ -39,4 +39,7 @@
     credit; bản free bị bộ phân loại an toàn tự chặn vì gửi code ra ngoài) cho diff `7904ac9..HEAD`. Không bên nào
     chạy được → Claude tự viết review (`docs/critiques/review-dot9-tu-viet-claude.md`), không tìm thấy vi phạm.
     Vẫn cần review độc lập thật khi Codex đăng nhập lại được.
+    **2026-12-04 chốt:** chấp nhận bản tự review (`docs/critiques/review-dot9-tu-viet-claude.md`) cho đợt
+    này; đã ghi rõ trong `docs/BAO_CAO_VM5_THAT.md` là "chưa có review độc lập từ mô hình khác, do Codex
+    mất token và Gemini/DeepSeek CLI không chạy được ở chế độ không giao diện".
 35. ~~Kho RAG chứa đáp án~~ Đã sửa 2026-12-04 (D43): bỏ UC01–07, thay bằng `docs/kb/attack_indicators.md`, có kiểm tra tự động. (Câu cũ:) **Kho RAG đang chứa đáp án** (mục UC của spec, gồm dòng "Kết quả AI: label=…, đề xuất…"). Đề xuất: bỏ các mục UC01–UC07 khỏi `config/rag_sources.yaml`, thay bằng ghi chú xử lý ngắn theo từng loại tấn công (dấu hiệu, cách kiểm tra, mã MITRE kèm link nguồn đã mở), không ghi kết luận mong đợi; rồi chạy lại bước B. Mặc định: chưa sửa.
