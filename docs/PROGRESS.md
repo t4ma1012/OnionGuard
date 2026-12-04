@@ -1,5 +1,7 @@
 # Tiến độ (mới nhất ở trên)
 ngày giờ | task | ai làm | kết quả | file
+2026-12-04 09:09 | D44 ap dung tren VM5 (nguoi dung chay user_run_vm5.sh): /opt/soar/app = root:soar 750, soar het ghi duoc | nguoi dung (sudo) + Claude (doi chieu) | dat: xac nhan qua sudo -u soar stat; truoc do phai dong bo lai b0de2f8 vao /opt/soar/app vi quen buoc rsync | /opt/soar/app, scripts/user_run_vm5.sh
+2026-12-04 09:07 | Dot 10: hydra tren Kali (02:06:28-02:07:02 UTC), dung lai cho nguoi dung bam, khong tu bam | Claude (tan cong, khong duyet) | 4 alert deferred 02:07:03; dich vu restart 02:09:45 giua luc cho (D44) - CHUA xac nhan bundle co xu ly tiep sau restart khong | audit.jsonl
 2026-12-04 08:29 | Dot 9: hydra thuc tren Kali sau khi sua RAG, doi chieu audit | nguoi dung (tan cong) + Claude (doc audit) | dat: label=brute-force-ftp, action=none, kb_citations chi KB-FTP-BRUTE (khong con UC02), AI tu ha MITRE thieu can cu | docs/BAO_CAO_VM5_THAT.md (Dot 9)
 2026-12-04 08:18 | Chep commit 7868315 (sua ro ri RAG) vao /opt/soar/app, chay lai user_run_vm5.sh | Claude + nguoi dung (sudo) | dat: sha256 khop, dich vu active DRY-RUN, nap 29 doan KB khong bi chan, audit hop le; cho chay Dot 9 | /opt/soar/app, scripts/install_soar_app.md
 2026-12-04 03:55 | Sua ro ri dap an trong RAG (bo UC01-07, them docs/kb/attack_indicators.md, _LEAK_RE quet tu dong) | Claude | dat: 473 test, ruff/mypy sach; danh dau Dot 8 khong dung lam bang chung | soar/rag/store.py, config/rag_sources.yaml, docs/kb/attack_indicators.md, docs/RAG_EVAL.md
