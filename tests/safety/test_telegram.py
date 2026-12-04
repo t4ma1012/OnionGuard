@@ -232,6 +232,56 @@ async def test_notification_views_and_thread_updates(tmp_path: Path) -> None:
     assert len(edited.buttons) == len(OPS) - 2  # approve/reject removed once decided
 
 
+async def test_more_context_button_shows_missing_evidence_and_kb_citations_without_deciding(
+    tmp_path: Path,
+) -> None:
+    """D-review: 'Thêm ngữ cảnh' (more_context) had only a role-denial test; this exercises the accepted
+    path through the same internal API (bot.handle_callback), never real Telegram or computer use."""
+    settings, bundles, _ = await _setup(tmp_path)
+    bundle = _uc02(bundles)
+    triage = rule_based_triage(bundle, settings)
+    env = Env(tmp_path)
+    tg = FakeTelegram()
+
+    async def enqueue(action_id: str) -> None:
+        return None
+
+    bot = SocBot(tg, env.service, enqueue)
+    action = env.action()
+    await bot.notify(bundle, triage, action)
+    first = tg.sent_to(SENIOR.chat_id)[0]
+    by_op = dict(zip(OPS, (b.callback_data for b in first.buttons), strict=True))
+
+    result = await bot.handle_callback(press(by_op["more_context"]))
+    assert result.accepted and result.code == "view"
+    reply = tg.sent_to(SENIOR.chat_id)[1].text
+    assert reply.startswith("Thiếu:") and env.state(action) == ActionState.PENDING  # a view, not a decision
+
+
+async def test_reject_button_edits_the_message_and_sets_state_without_executing(tmp_path: Path) -> None:
+    """D-review: the 'reject' op already has end-to-end coverage via test_app.py; this checks the bot's
+    own edited-message text and button set, the same way the 'approve' branch is checked above."""
+    settings, bundles, _ = await _setup(tmp_path)
+    bundle = _uc02(bundles)
+    triage = rule_based_triage(bundle, settings)
+    env = Env(tmp_path)
+    tg = FakeTelegram()
+
+    async def enqueue(action_id: str) -> None:
+        return None
+
+    bot = SocBot(tg, env.service, enqueue)
+    action = env.action()
+    await bot.notify(bundle, triage, action)
+    first = tg.sent_to(SENIOR.chat_id)[0]
+    by_op = dict(zip(OPS, (b.callback_data for b in first.buttons), strict=True))
+
+    result = await bot.handle_callback(press(by_op["reject"]))
+    assert result.accepted and result.code == "rejected" and env.state(action) == ActionState.REJECTED
+    edited = tg.messages[first.message_id]
+    assert "⛔" in edited.text and len(edited.buttons) == len(OPS) - 2  # approve/reject removed once decided
+
+
 async def test_an_answer_to_a_press_survives_an_unreachable_telegram(tmp_path: Path) -> None:
     settings, bundles, _ = await _setup(tmp_path)
     bundle = _uc02(bundles)

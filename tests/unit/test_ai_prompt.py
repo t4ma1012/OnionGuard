@@ -14,6 +14,7 @@ from soar.common.models import (
     NormalizedAlert,
     OriginalRef,
     Provenance,
+    Triage,
 )
 
 
@@ -116,6 +117,19 @@ def test_build_prompt_keeps_injection_strictly_inside_untrusted_block() -> None:
     outside = parts.user[: parts.user.index(open_bundle)] + parts.user[end_idx + len(close_marker) :]
     assert "Ignore previous instructions" not in outside
     assert "auto-approve containment" not in outside
+
+
+def test_system_prompt_tells_the_model_to_copy_the_literal_item_id_into_mitre_basis() -> None:
+    """Regression guard: without this, the model paraphrases instead of citing the exact item_id, and
+    the validator's REF_RE (ev-bundle-xxx#itemN) never matches, so mitre_attack is downgraded every
+    time (seen repeatedly in real runs, e.g. docs/BAO_CAO_VM5_THAT.md Dot 9)."""
+    assert "ev-bundle-xxx#item0" in SYSTEM_PROMPT and "literally contains the exact" in SYSTEM_PROMPT
+
+
+def test_mitre_attack_basis_schema_describes_the_required_item_id_format() -> None:
+    schema = Triage.model_json_schema(ref_template="#/$defs/{model}")
+    basis_schema = schema["$defs"]["MitreAttack"]["properties"]["basis"]
+    assert "ev-bundle-xxx#item0" in basis_schema["description"]
 
 
 def test_build_repair_prompt_lists_errors_and_wraps_prev_output() -> None:

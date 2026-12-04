@@ -157,7 +157,14 @@ class MitreAttack(StrictModel):
     """MITRE ATT&CK mapping entry; included only when grounded in evidence."""
 
     technique_id: str | None = None
-    basis: str | None = None
+    basis: str | None = Field(
+        default=None,
+        description=(
+            "Must literally contain the exact item_id (e.g. 'ev-bundle-xxx#item0') of an available "
+            "evidence item in the bundle that grounds this technique; a paraphrase without that exact "
+            "string is not accepted and the technique will be dropped."
+        ),
+    )
     included: bool = False
     note: str | None = None
 

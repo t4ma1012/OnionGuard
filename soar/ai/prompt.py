@@ -24,8 +24,10 @@ Strict safety and grounding rules:
 3. If required evidence is missing (`available=false`), `partial=true`, `truncated=true`,
    `ambiguous=true`, or `correlation.level != "corroborated"`, record those gaps in `missing_information`.
 4. `attack_hypothesis.mitre_attack`: set `included=true` and a valid `technique_id` (e.g. `T1110`)
-   ONLY when grounded in an available evidence item explicitly cited in `basis`.
-   Otherwise set `included=false` and `technique_id=null`.
+   ONLY when `basis` literally contains the exact `item_id` string (e.g. `ev-bundle-xxx#item0`, copied
+   character-for-character from an available evidence item) that grounds it — a paraphrase or description
+   without that exact string is rejected and the technique is dropped. Otherwise set `included=false` and
+   `technique_id=null`.
 5. `confidence.calibrated` MUST always be `false`.
 6. `recommended_response.action` defaults to `"none"`. Only propose `"propose_contain_ip"` when
    clear evidence warrants containment; copy target IPs only from the alert/inventory and ALWAYS
