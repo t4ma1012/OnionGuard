@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Chạy TRÊN VM5, do BẠN chạy:   sudo bash ~/soar-deploy/new/scripts/user_run_vm5.sh [--dry-run]
 #
-# Áp lại chủ/quyền của /opt/soar/app (soar:soar; thư mục 750; file u=rwX,g=rX,o=), cài lại soar-app.service,
+# Áp lại chủ/quyền của /opt/soar/app (root:soar, soar chỉ đọc — xem CAU_HOI 30/D44; thư mục 750; file
+# u=rwX,g=rX,o=), cài lại soar-app.service,
 # daemon-reload, enable, restart rồi kiểm tra. Executor phải là DRY-RUN; thấy LIVE thì dừng dịch vụ.
 # KHÔNG đổi gì trong /etc/soar, /var/lib/soar, /var/log/soar. Không đọc, không in file bí mật.
 # Mã thoát: 0 đạt · 1 có mục không đạt · 2 dùng sai.
@@ -101,13 +102,16 @@ fi
 ok "đủ ProtectSystem=strict, NoNewPrivileges=true, ReadWritePaths=$WRITABLE"
 
 step "3. Chủ và quyền của $APP"
+# D44: soar không còn ghi được code của chính nó (chỉ là group, không là owner). Cập nhật code sau này
+# luôn cần root (xem install_soar_app.md mục 2) — chủ ý, để dịch vụ chạy bằng soar không tự sửa được mình
+# và để "sudo -u soar" không còn đủ sửa code.
 if [[ "$dry" == 1 ]]; then
-  note "sẽ chạy: chown -R $SERVICE_USER:$SERVICE_USER $APP && chmod -R u=rwX,g=rX,o= $APP"
+  note "sẽ chạy: chown -R root:$SERVICE_USER $APP && chmod -R u=rwX,g=rX,o= $APP"
 else
-  chown -R "$SERVICE_USER:$SERVICE_USER" "$APP"
+  chown -R "root:$SERVICE_USER" "$APP"
   chmod -R u=rwX,g=rX,o= "$APP"
-  wrong=$(find "$APP" ! -type l \( ! -user "$SERVICE_USER" -o ! -group "$SERVICE_USER" -o -perm /027 \) | head -3)
-  if [[ -z "$wrong" ]]; then ok "$SERVICE_USER:$SERVICE_USER, nhóm không ghi, người khác không vào"; else
+  wrong=$(find "$APP" ! -type l \( ! -user root -o ! -group "$SERVICE_USER" -o -perm /027 \) | head -3)
+  if [[ -z "$wrong" ]]; then ok "root:$SERVICE_USER, nhóm không ghi, người khác không vào"; else
     bad "còn file sai chủ/quyền: $wrong"; fi
 fi
 if [[ "$dry" == 0 ]]; then
@@ -216,6 +220,12 @@ esac
 
 step "11. 15 dòng log cuối"
 journalctl -u "$SERVICE" --since "@$since" -n 15 --no-pager | mask
+
+step "12. Chốt quyền $APP (D44: soar chỉ đọc)"
+ls -ld -- "$APP"
+wrong_top=$(find "$APP" -maxdepth 0 \( ! -user root -o ! -group "$SERVICE_USER" -o -perm /027 \))
+if [[ -z "$wrong_top" ]]; then ok "$APP là root:$SERVICE_USER, người khác không ghi"; else
+  bad "$APP không đúng root:$SERVICE_USER hoặc người khác còn ghi được (xem dòng ls -ld trên)"; fi
 
 echo
 [[ "$failures" == 0 ]] || stop_here "xem các mục [LỖI]; gỡ: sudo systemctl disable --now $SERVICE"

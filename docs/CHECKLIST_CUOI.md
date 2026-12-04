@@ -12,7 +12,8 @@ Code mới đã được Claude chép sẵn vào `/opt/soar/app`, `~/soar-deploy
 1. `sudo bash ~/soar-deploy/new/scripts/user_run_vm5.sh --dry-run`
    - Vì sao: xem trước sẽ đổi gì; không đổi gì cả.
 2. `sudo bash ~/soar-deploy/new/scripts/user_run_vm5.sh`
-   - Vì sao: áp chủ/quyền `soar:soar`, cài unit mới, bật cùng máy, khởi động lại, tự kiểm tra (phải ra `KẾT QUẢ: đạt`).
+   - Vì sao: áp chủ/quyền `root:soar` cho `/opt/soar/app` (từ D44 — `soar` chỉ đọc, không tự sửa được code của chính nó),
+     cài unit mới, bật cùng máy, khởi động lại, tự kiểm tra (phải ra `KẾT QUẢ: đạt`).
      Mục 10 hỏi Gemini và Telegram xem có nhận khóa không; dòng `CHƯA xác minh được khóa` nghĩa là mạng hoặc máy chủ
      bận, chạy lại sau.
 3. Nhắn Claude: `đã chạy user_run_vm5` và dán dòng `KẾT QUẢ`.

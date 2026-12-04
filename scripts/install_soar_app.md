@@ -5,41 +5,50 @@ Lệnh gõ theo thứ tự cho lần cài hiện tại: `docs/CHECKLIST_CUOI.md`
 Dịch vụ chạy `python -m soar.app`: đọc log SO → triage → Telegram → policy → executor → reconciler.
 **Executor mặc định DRY-RUN**: không rule nào được áp trên VIC.
 
-## Chủ và quyền (từ 2026-12-03)
+## Chủ và quyền (từ 2026-12-04, D44 — đổi từ `soar:soar`)
 
 | Nơi | Chủ:nhóm | Quyền |
 |---|---|---|
-| `/opt/soar/app` | `soar:soar` | thư mục 750, file `u=rwX,g=rX,o=` |
+| `/opt/soar/app` | `root:soar` | thư mục 750, file `u=rwX,g=rX,o=` — **`soar` chỉ đọc, không ghi** |
 | `/etc/soar`, `/var/lib/soar`, `/var/log/soar` | giữ nguyên | không script nào đổi |
 
-Cập nhật code chỉ cần `sudo -u soar`, không cần root. **Dịch vụ đang chạy không sửa được code của nó** nhờ
-`ProtectSystem=strict` và `ReadWritePaths=/var/lib/soar /var/log/soar` (đừng thêm `/opt/soar/app`).
-Tiến trình khác chạy bằng user `soar` ở **ngoài** dịch vụ thì sửa được.
+**Chủ ý (CAU_HOI 30):** trước 2026-12-04 `/opt/soar/app` là `soar:soar` nên bất kỳ ai chạy được lệnh bằng
+`sudo -u soar` (kể cả Claude) đều sửa được code, policy và danh sách người duyệt của dịch vụ. Đổi `soar`
+sang chỉ còn ở **nhóm** (không còn là chủ) để: (1) dịch vụ chạy bằng `soar` không bao giờ tự sửa được code
+của chính nó — không chỉ nhờ `ProtectSystem=strict` như trước mà cả quyền file cũng chặn; (2) cập nhật code
+**luôn cần root**, không còn cách nào qua `sudo -u soar` nữa. `scripts/user_run_vm5.sh` tự áp lại
+`root:soar` mỗi lần chạy và kiểm ở bước 12 (`ls -ld /opt/soar/app`, dừng với mã lỗi khác 0 nếu sai).
+`ProtectSystem=strict` và `ReadWritePaths=/var/lib/soar /var/log/soar` (đừng thêm `/opt/soar/app`) vẫn giữ
+như lớp chặn thứ hai.
 
 ## 1. Chép code mới sang VM5 (trong WSL, thư mục dự án)
 
 Chỉ gửi những gì đã commit; không có bí mật nào trong gói.
 
 ```bash
-git archive --format=tar HEAD soar config scripts docs/spec docs/DECISIONS.md requirements.lock \
+git archive --format=tar HEAD soar config scripts docs/spec docs/kb docs/DECISIONS.md requirements.lock \
   | ssh lab-vm5-ai-soar 'rm -rf ~/soar-deploy/new && mkdir -p ~/soar-deploy/new && tar -xf - -C ~/soar-deploy/new'
 ```
 
 Không cần wheel mới: dùng lại `/opt/soar/app/.venv`.
 
-## 2. Đưa vào /opt/soar/app (trên VM5, không cần root)
+## 2. Đưa vào /opt/soar/app (trên VM5, **cần root** — từ D44)
 
-`config/analysts.yaml` trên VM5 (danh sách người duyệt) được giữ nguyên.
+`config/analysts.yaml` trên VM5 (danh sách người duyệt) được giữ nguyên. Trước D44 bước này chạy bằng
+`sudo -u soar`; từ nay `soar` không còn quyền ghi vào `/opt/soar/app` nên phải chạy bằng root.
 
 ```bash
 stage=$(mktemp -d /tmp/soar-stage.XXXXXX) && cp -r ~/soar-deploy/new/. "$stage"/ && chmod -R u=rwX,go=rX "$stage"
 cd /
-opts="-a --delete --no-owner --no-group --chmod=u=rwX,g=rX,o= --exclude=__pycache__"
-for d in soar scripts docs; do sudo -u soar rsync $opts "$stage/$d/" "/opt/soar/app/$d/"; done
-sudo -u soar rsync $opts --exclude=analysts.yaml "$stage/config/" /opt/soar/app/config/
-sudo -u soar install -m 640 "$stage/requirements.lock" /opt/soar/app/requirements.lock
+opts="-a --delete --chown=root:soar --chmod=u=rwX,g=rX,o= --exclude=__pycache__"
+for d in soar scripts docs; do sudo rsync $opts "$stage/$d/" "/opt/soar/app/$d/"; done
+sudo rsync $opts --exclude=analysts.yaml "$stage/config/" /opt/soar/app/config/
+sudo install -o root -g soar -m 640 "$stage/requirements.lock" /opt/soar/app/requirements.lock
 rm -rf "$stage"
 ```
+
+`scripts/user_run_vm5.sh` sẽ áp lại đúng chủ/quyền này ở bước 3 mỗi lần chạy, nên chạy bước 4 ngay sau đây
+cũng tự sửa nếu bước trên có sai sót.
 
 ## 3. Cấu hình
 

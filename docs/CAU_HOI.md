@@ -29,9 +29,14 @@
 27. ~~EnvironmentFile~~ Đã trả lời: đổi, chỉ cho chế độ dọn dẹp (D27). (Câu cũ:) **Cho phép dịch vụ khởi động khi thiếu `secrets.env` (`EnvironmentFile=-...`)?** Lợi: vẫn gỡ được rule LIVE quá hạn. Đề xuất: đổi trước khi bật LIVE. Mặc định: giữ đúng dòng bạn đã chỉ định.
 28. ~~Review~~ Đã trả lời: có; đã chạy (xem câu 29).
 29. ~~Codex chưa review~~ Đã chạy 2026-12-03 sau khi bạn cho phép: 2 vòng, 13 + 9 phát hiện, đã xử lý (`critiques/review-user-scripts-codex.md`). Bản sửa vòng 2 chưa được review lại.
-30. **Trước khi bật chặn thật, có đưa `/opt/soar/app` về `root` chỉ-đọc không?** Với `soar:soar`, ai chạy được lệnh bằng `soar` ngoài dịch vụ (hiện gồm cả Claude qua `sudo -u soar`) sửa được code, policy và danh sách người duyệt. Đề xuất: giữ như hiện tại khi còn DRY-RUN; trước khi bật LIVE thì đổi về `root:soar` hoặc thu hồi quyền `sudo -u soar` của Claude. Mặc định: giữ.
+30. ~~Đưa `/opt/soar/app` về root chỉ-đọc?~~ Đã trả lời 2026-12-04 (D44): đổi `root:soar`, `soar` chỉ đọc; `user_run_vm5.sh` tự áp lại + tự kiểm. **Bạn cần chạy** lệnh root in sẵn dưới để áp dụng lần này (chown một lần, rồi `user_run_vm5.sh` bản mới tự giữ từ sau).
 31. ~~Đổi model Gemini?~~ Đã trả lời: đổi sang `gemini-3.5-flash-lite` (D35). Đo 10 lần trên VM5 (cảnh báo giả): 9/10 đạt, dưới ngưỡng lỗi 50% bạn đặt nên không thử `gemini-3.5-flash`.
 32. ~~Gộp cảnh báo trùng?~~ Đã trả lời: gộp (D36).
 33. ~~Sửa `vm5-egress.sh`?~~ Đã trả lời: bạn đã chạy `user_fix_egress.sh` 2026-12-04 03:01.
 34. **Codex bị đăng xuất** (`token_revoked`, 2026-12-04 02:50) nên đợt này chưa được Codex review. Đề xuất: bạn gõ `! codex login` rồi bảo Claude chạy lại review. Mặc định: tạm chỉ có Gemini review.
+    **2026-12-04 08:4x:** vẫn chưa đăng nhập lại được; thử tiếp Gemini (`agy --mode plan` lỗi "command permission"
+    không thể cấp ở chế độ không giao diện — không tự thêm allow-rule) và `opencode`/DeepSeek (bản trả phí hết
+    credit; bản free bị bộ phân loại an toàn tự chặn vì gửi code ra ngoài) cho diff `7904ac9..HEAD`. Không bên nào
+    chạy được → Claude tự viết review (`docs/critiques/review-dot9-tu-viet-claude.md`), không tìm thấy vi phạm.
+    Vẫn cần review độc lập thật khi Codex đăng nhập lại được.
 35. ~~Kho RAG chứa đáp án~~ Đã sửa 2026-12-04 (D43): bỏ UC01–07, thay bằng `docs/kb/attack_indicators.md`, có kiểm tra tự động. (Câu cũ:) **Kho RAG đang chứa đáp án** (mục UC của spec, gồm dòng "Kết quả AI: label=…, đề xuất…"). Đề xuất: bỏ các mục UC01–UC07 khỏi `config/rag_sources.yaml`, thay bằng ghi chú xử lý ngắn theo từng loại tấn công (dấu hiệu, cách kiểm tra, mã MITRE kèm link nguồn đã mở), không ghi kết luận mong đợi; rồi chạy lại bước B. Mặc định: chưa sửa.

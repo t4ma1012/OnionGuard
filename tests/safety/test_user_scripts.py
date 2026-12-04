@@ -146,7 +146,8 @@ def test_vm5_install_sets_ownership_and_proves_the_code_is_read_only(tmp_path: P
     code, out = vm.run()
     assert code == 0 and "KẾT QUẢ: đạt" in out, out
     assert f"ReadWritePaths={WRITABLE}" in out and "ProtectSystem=strict" in out
-    assert (vm.root / "chown.log").read_text().strip() == f"-R soar:soar {vm.app}"
+    assert (vm.root / "chown.log").read_text().strip() == f"-R root:soar {vm.app}"
+    assert "root:soar, người khác không ghi" in out  # D44: soar no longer owns its own code
     assert (vm.app / "config/analysts.yaml").stat().st_mode & 0o777 == 0o640
     assert (vm.app / "soar").stat().st_mode & 0o777 == 0o750
     for wanted in ("daemon-reload", "enable soar-app", "restart soar-app"):
