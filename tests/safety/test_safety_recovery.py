@@ -440,3 +440,13 @@ def test_dry_run_stays_the_default() -> None:
 
     assert executor.LIVE_FLAG == "SOAR_EXECUTOR_LIVE"
     assert 'env.get(LIVE_FLAG) == "1"' in inspect.getsource(executor.executor_from_env)
+
+
+async def test_list_passes_the_command_gate_and_only_inventory_hosts_are_asked(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    victim = _victim(env)
+    assert victim.gate("sudo -n /usr/local/sbin/soar_contain.sh list") == 0
+    assert victim.gate("sudo -n /usr/local/sbin/soar_contain.sh list; reboot") != 0
+    with pytest.raises(ValueError):
+        await env.executor.list_tags("10.10.1.99")
+    assert victim.calls == []
