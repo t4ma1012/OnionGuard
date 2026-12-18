@@ -12,11 +12,38 @@ import httpx
 import structlog
 
 from soar.ai.llm.base import LLMOverloaded, LLMRateLimited, LLMResponse, LLMUnavailable
+from soar.ai.redact import redact_text
 from soar.ai.sanitize import cap, strip_control
 
 _LOGGER = structlog.get_logger(__name__)
 # 503 back-off as multiples of retry_base_seconds: with the default 2 s that is 2 s, 5 s, 15 s.
 _OVERLOAD_STEPS = (1.0, 2.5, 7.5)
+
+
+class LLMInvalidOutput(LLMUnavailable):
+    """The provider refused its own answer as invalid JSON (Groq: HTTP 400 ``json_validate_failed``).
+
+    ``generation`` is that answer, key-masked, redacted, control-stripped and capped: UNTRUSTED DATA,
+    only ever shown back to the model inside the repair turn, never forwarded anywhere else.
+    """
+
+    def __init__(self, message: str, generation: str) -> None:
+        super().__init__(message)
+        self.generation = generation
+
+
+def _failed_generation(resp: httpx.Response) -> str | None:
+    """``error.failed_generation`` of a 400 ``json_validate_failed`` (seen from Groq, not in its docs)."""
+    if resp.status_code != 400:
+        return None
+    try:
+        err = resp.json().get("error")
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(err, dict) or err.get("code") != "json_validate_failed":
+        return None
+    generation = err.get("failed_generation")
+    return generation if isinstance(generation, str) else None
 
 
 class OpenAICompatClient:
@@ -80,6 +107,10 @@ class OpenAICompatClient:
     def _error(resp: httpx.Response, api_key: str) -> LLMUnavailable:
         """Status plus the provider's own words: untrusted text, so key-masked, cleaned and capped."""
         body = cap(" ".join(strip_control(resp.text.replace(api_key, "***")).split()), 300)
+        generation = _failed_generation(resp)
+        if generation is not None:
+            clean = cap(strip_control(redact_text(generation.replace(api_key, "***"))[0]), 4096)
+            return LLMInvalidOutput(f"OpenAI-compatible HTTP error: status=400 json_validate_failed body={body}", clean)
         kind, what = {429: (LLMRateLimited, " hết hạn mức"), 503: (LLMOverloaded, " máy chủ quá tải")}.get(
             resp.status_code, (LLMUnavailable, "")
         )
