@@ -1,0 +1,9 @@
+# Price per million tokens, filled by the operator from the provider's CURRENT price page (cite URL + date below).
+# null = unknown: the report prints cost as PENDING. Never guess a price.
+currency: null            # e.g. USD
+source: null              # e.g. "https://... (read 2026-12-xx)"
+models: {}
+# models:
+#   "openai/gpt-oss-20b":
+#     input_per_mtok: null
+#     output_per_mtok: null
