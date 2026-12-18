@@ -219,7 +219,7 @@ async def test_naive_src_ip_choice_would_block_the_victim_and_is_denied(tmp_path
     assert "protected asset" in reasons or "equals the victim" in reasons
 
 
-@pytest.mark.parametrize("ip", ["10.10.1.30", "10.10.1.2", "192.168.94.133", "192.168.94.2", "10.10.1.1"])
+@pytest.mark.parametrize("ip", ["10.10.1.30", "10.10.1.2", "192.168.94.133", "192.168.94.2", "10.10.1.1", "192.168.17.130", "192.168.17.131", "192.168.17.132", "192.168.17.2"])
 async def test_tc11_protected_networks_are_never_blocked(tmp_path: Path, ip: str) -> None:
     env = await lab(tmp_path)
     assert "protected network" in " ".join(

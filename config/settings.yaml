@@ -34,11 +34,18 @@ protected_assets:  # không bao giờ là đối tượng bị chặn (lớp 1: 
   - "10.10.1.30"     # VM5 (mgmt)
   - "192.168.94.131" # VM5 (NIC ra Internet)
   - "10.10.1.1"      # host Windows, nguồn SSH duy nhất vào VM5
-  - "192.168.94.2"   # gateway/DNS VMware NAT
+  - "192.168.94.2"   # gateway/DNS VMware NAT (dải cũ)
+  # Dải NAT hiện tại (VMware đổi 2026-12-18): SO .130, VM5 .131, VIC .132, host .1, gateway .2. Kali (.129) là máy tấn công, không bảo vệ.
+  - "192.168.17.130"
+  - "192.168.17.131"
+  - "192.168.17.132"
+  - "192.168.17.1"
+  - "192.168.17.2"
 # TODO(CONFIRM): thêm IP của host trên VMnet10 nếu có (ip a / ipconfig trên host)
 protected_networks:  # lớp 2: cả dải; chỉ lab_cidr (trừ tài sản trên) mới chặn được
   - "10.10.1.0/24"
   - "192.168.94.0/24"
+  - "192.168.17.0/24"
 ftp_window_seconds: 60
 ftp_530_threshold: 10
 ftp_conn_threshold: 10

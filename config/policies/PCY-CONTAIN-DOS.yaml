@@ -9,7 +9,7 @@ allow_action: endpoint_contain_ip
 action_params_schema: {target_host_id: string, management_ip: ip, lab_ip: ip, block_src_ip: ip, enforce_interface: lab}
 constraints:
   block_scope: ["10.10.10.0/24"]
-  protected_networks: ["10.10.1.0/24", "192.168.94.0/24"]
+  protected_networks: ["10.10.1.0/24", "192.168.94.0/24", "192.168.17.0/24"]
   max_action_duration_minutes: 15
   approval_required: true
   approver_min_role: senior_analyst
