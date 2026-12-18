@@ -44,3 +44,17 @@ Với mỗi hàng (5 ca): mở file ở cột `bundle_file`, **đừng xem kết
 Xong: `python -m soar.evaluation import-worksheet --out data/eval/real-20261218 --sheet data/eval/real-20261218/baseline/worksheet.csv`.
 Nhãn chuẩn (ground truth) `labels.csv`: `case_id,label,analyst,confirmed_at,basis`, rồi `import-labels`. Chấm tay che nhánh (≥ 2 người) chỉ làm được sau khi có kết quả LLM thật (bước 7).
 Các ca lab thật (bước 7) sẽ cần thêm một phiếu baseline nữa; Claude sẽ xuất sau khi có bundle.
+
+## 4. Cập nhật 2026-12-18 (sau khi bạn bật VM): VM chạy, nhưng host mất đường vào mạng quản trị
+
+Chẩn đoán (chỉ đọc): 6 tiến trình `vmware-vmx` đang chạy; `.vmx` cho thấy **VM5, SO, VIC, Kali đều nối quản trị qua `VMnet1`**, lab `10.10.10.0/24` qua `VMnet10`, NAT qua `VMnet8`.
+Host hiện chỉ có `VMnet1 = 192.168.220.1/24` và `VMnet8 = 192.168.17.1/24` (VMware đã tự đặt lại subnet; `vmnetdhcp.conf` chỉ có hai dải này). Không còn `10.10.1.1/24` trên VMnet1
+nên WSL/Windows đi tới `10.10.1.x` bằng Wi-Fi và timeout (cổng 22 của `10.10.1.30/.2/.20/.10` đều đóng từ WSL). `192.168.17.131` (NIC egress VM5) cũng không mở cổng 22 từ Windows — hợp lý vì SSH chỉ cho từ `10.10.1.1`; **không** mở firewall. Chưa SSH được, chưa chạm VM nào.
+Các VM dùng IP tĩnh `10.10.1.x` nên sửa ở host là đủ, không đụng guest. Cần quyền admin (phiên này không phải admin).
+
+**Bạn làm (PowerShell *Run as administrator*, một dòng):**
+`netsh interface ip add address "VMware Network Adapter VMnet1" 10.10.1.1 255.255.255.0`
+rồi trong WSL `scripts/lab_preflight.sh` (phải 4 OK) và `ssh lab-vm5-ai-soar hostname`. Nếu VMware lại đặt lại subnet sau khi khởi động lại: Virtual Network Editor (admin) → VMnet1 → Subnet `10.10.1.0`/`255.255.255.0`, bỏ DHCP, Host virtual adapter IP `10.10.1.1`.
+Nếu bạn cho phép, Claude có thể chạy cùng lệnh qua `Start-Process -Verb RunAs` (bạn bấm Yes ở hộp UAC).
+`VMnet10` không có adapter ở host (bình thường với mạng cô lập, `10.10.10.1` vẫn nằm trong protected_assets); Claude sẽ kiểm Kali↔VIC trên `10.10.10.0/24` sau khi vào được.
+Trước khi bật LIVE sẽ đối chiếu `protected_assets` với topology hiện tại (dải NAT đã đổi từ `192.168.94.x` sang `192.168.17.x`: `192.168.94.133/.131/.2` trong `config/settings.yaml` đã lỗi thời, cần thay bằng IP NAT thật của SO/VM5 và gateway `192.168.17.2`).
