@@ -20,6 +20,10 @@ Environment=SOAR_HMAC_KEY_FILE=/var/lib/soar/app/hmac.key
 Environment=SOAR_CHECKPOINT_DB=/var/lib/soar/app/soar.db
 Environment=SOAR_ACTIONS_DB=/var/lib/soar/app/actions.db
 Environment=SOAR_AUDIT_PATH=/var/log/soar/audit.jsonl
+# RAG ngữ nghĩa offline (scripts/user_install_rag_vm5.sh cài model + wheel). Thiếu model -> tự lùi về TF-IDF, ghi fallback_reason.
+Environment=SOAR_RAG_MODEL_PATH=/var/lib/soar/models/models--sentence-transformers--paraphrase-multilingual-MiniLM-L12-v2
+Environment=SOAR_RAG_INDEX_DIR=/var/lib/soar/rag_index
+Environment=HF_HUB_OFFLINE=1
 Environment=SOAR_DLQ_PATH=/var/log/soar/dlq.jsonl
 Environment=SOAR_SSH_KNOWN_HOSTS_PATH=/opt/soar/.ssh/known_hosts
 # The Evidence Bundle signing key is created once and never overwritten.
