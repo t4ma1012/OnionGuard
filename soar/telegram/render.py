@@ -9,7 +9,9 @@ from soar.ai.sanitize import cap, strip_control
 from soar.common.models import EvidenceBundle, Triage
 from soar.response.state_store import StoredAction
 
-MESSAGE_MAX = 4000  # Telegram limit is 4096
+MESSAGE_MAX = 4000  # Telegram limit is 4096, counted in UTF-16 code units
+HEAD_MAX = 2600  # what a clipped thread always keeps from its start: title, IPs, proposal, action id
+CLIP_MARK = "… [đã lược bớt các dòng giữa] …"
 
 _T: dict[str, dict[str, str]] = {
     "vi": {
@@ -44,6 +46,31 @@ _T: dict[str, dict[str, str]] = {
         "approved": "Approved, waiting for policy check", "rejected": "Rejected", "view": "OK",
     },
 }
+
+
+def _units(s: str) -> int:
+    return len(s.encode("utf-16-le")) // 2
+
+
+def fit(body: str, limit: int = MESSAGE_MAX) -> str:
+    """Keep the head and the newest lines; replace the middle by an explicit marker (never the head)."""
+    if _units(body) <= limit:
+        return body
+    head = body[:HEAD_MAX]
+    if "\n" in head:
+        head = head.rsplit("\n", 1)[0]
+    while _units(head) > HEAD_MAX:  # wide characters
+        head = head[: len(head) // 2]
+    room = limit - _units(head) - _units(CLIP_MARK) - 2
+    tail: list[str] = []
+    for line in reversed(body[len(head) :].split("\n")):
+        if _units(line) + 1 > room:
+            if not tail:  # the newest line alone is too long: keep its start
+                tail = [line[: max(room - 1, 0) // 2]]
+            break
+        tail.insert(0, line)
+        room -= _units(line) + 1
+    return "\n".join([head, CLIP_MARK, *tail])
 
 
 def text(key: str, lang: str = "vi") -> str:

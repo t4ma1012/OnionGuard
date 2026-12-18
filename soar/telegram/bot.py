@@ -73,7 +73,7 @@ class SocBot:
         Calling it again for the same action or bundle sends nothing new."""
         body = render.alert_message(bundle, triage, action, reasons, self.lang)
         if note:
-            body = f"{note}\n{body}"[: render.MESSAGE_MAX]
+            body = render.fit(f"{note}\n{body}")
         if action is not None and triage is not None:
             self.store.conn.execute(
                 "INSERT OR REPLACE INTO tg_context VALUES (?, ?, ?, ?)",
@@ -85,7 +85,7 @@ class SocBot:
 
     async def notice(self, key: str, body: str) -> None:
         """A new plain message (it rings the phone, unlike an edit), sent once per *key*."""
-        self._queue(key, body[: render.MESSAGE_MAX], None)
+        self._queue(key, render.fit(body), None)
         await self._deliver()
 
     def _queue(self, key: str, body: str, action: StoredAction | None) -> None:
@@ -115,7 +115,7 @@ class SocBot:
         for row in rows:
             if line in str(row["text"]).split("\n"):
                 continue  # replay after a restart
-            body = f"{row['text']}\n{line}"[-render.MESSAGE_MAX :]
+            body = render.fit(f"{row['text']}\n{line}")
             self.store.conn.execute(
                 "UPDATE tg_threads SET text = ?, dirty = 1 WHERE action_id = ? AND chat_id = ?",
                 (body, action_id, row["chat_id"]),
