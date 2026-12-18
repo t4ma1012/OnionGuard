@@ -26,8 +26,8 @@ thật từ cây `/nsm` giả (`fixtures/`): `uc02_ftp_bruteforce`, `uc05_syn_fl
 
 Mỗi dòng `results.jsonl` ghi: `llm_mode` (fake|configured), `model`, `prompt_hash` (băm prompt đầu, đã bỏ nonce ngẫu nhiên), `config_hash`,
 `git_commit`+`git_dirty`, `seed`, `started_at/finished_at`, `latency_s`, `usage` + `tokens_in/out` (`null` = nhà cung cấp không báo, không phải 0),
-kết quả validator (`status/errors/warnings`), `rag_citations`, `rag_backend` (`getattr(kb, "backend", "unexposed")`: chưa ai lộ thuộc tính này
-thì ghi `unexposed`). `manifest.json` thêm `results_digest`: băm mọi trường quyết định kết quả (không gồm giờ/latency/commit) → hai lần chạy `fake`
+kết quả validator (`status/errors/warnings`), `rag_citations`, `rag_backend` (`kb.backend`: `tfidf` hoặc `sentence-transformers`; `manifest.json` ghi đủ `kb.info()` gồm lý do lùi về TF-IDF).
+`manifest.json` thêm `results_digest`: băm mọi trường quyết định kết quả (không gồm giờ/latency/commit) → hai lần chạy `fake`
 cùng đầu vào phải ra **cùng digest** (test `test_same_inputs_give_same_fake_outputs`).
 
 ## 2. Chạy khô, chế độ fake (offline, miễn phí, làm trước mọi thứ)

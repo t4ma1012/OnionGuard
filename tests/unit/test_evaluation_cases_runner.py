@@ -70,8 +70,12 @@ def test_fake_run_rows_carry_the_required_metadata(eval_run: Eval) -> None:
         assert len(r["prompt_hash"]) == 64 and len(r["config_hash"]) == 64 and r["git_commit"]
         assert r["started_at"] and r["finished_at"] and r["latency_s"] >= 0
         assert "validator" in r and "usage" in r and r["tokens_in"] == 0
-        assert r["rag_backend"] == (None if r["arm"] == "llm" else "unexposed")  # kb.backend not exposed yet
-        assert bool(r["rag_citations"]) == (r["arm"] == "llm_rag" and r["case_id"] != "uc02_missing_conn")
+        assert (r["rag_backend"] is None) == (r["arm"] == "llm")
+        assert r["rag_backend"] in (None, "tfidf", "sentence-transformers")
+        if r["arm"] == "llm":
+            assert not r["rag_citations"]
+        elif r["rag_backend"] == "tfidf":  # semantic may still return a "general" chunk for the missing-data case
+            assert bool(r["rag_citations"]) == (r["case_id"] != "uc02_missing_conn")
     assert "pipeline check" in str(manifest["label"])
 
 

@@ -134,7 +134,7 @@ def _row(
         if any(u.get("output_tokens") is None for u in usage) or not usage
         else sum(u["output_tokens"] for u in usage),
         "rag_citations": out.citations,
-        "rag_backend": getattr(kb, "backend", "unexposed") if kb else None,
+        "rag_backend": kb.backend if kb else None,
         "prompt_hash": prompt_hash,
         "started_at": t0,
         "finished_at": t1,
@@ -228,7 +228,7 @@ async def run(
         "finished_at": now_iso(),
         "n_rows": len(rows),
         "python": platform.python_version(),
-        "rag_backend": getattr(kb, "backend", "unexposed") if kb else None,
+        "rag_backend": kb.info() if kb else None,  # backend + fallback reason + index status
         **common,
         "bundle_sha256": {k: sha256_hex(b.model_dump_json()) for k, b in bundles.items()},
         "results_digest": results_digest(rows),
