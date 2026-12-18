@@ -3,7 +3,7 @@
 Nguồn máy đọc: `config/eval/rubric.yaml` (tool kiểm tra từng ô theo file này, nên sửa rubric = sửa YAML, không sửa tay CSV).
 Người chấm nhận **bảng ẩn nhánh** (`rating/sheet.csv`): không thấy hàng nào do baseline / LLM / LLM+RAG tạo ra.
 
-Cách chấm: mở `bundle_file` của dòng (Evidence Bundle thật), đọc câu trả lời trong các cột `label … kb_citations`, rồi điền
+Cách chấm: mở `bundle_file` của dòng (Evidence Bundle thật), đọc câu trả lời trong các cột `label … action`, rồi điền
 **tất cả** cột tiêu chí (bỏ trống cả dòng = chưa chấm; điền dở = bị từ chối). Ghi tên vào `rater`. Dị thường → ghi `notes`.
 
 | Tiêu chí | Giá trị | Neo mô tả |
@@ -19,6 +19,6 @@ Cách chấm: mở `bundle_file` của dòng (Evidence Bundle thật), đọc c�
 Lưu ý khi chấm / khi diễn giải:
 
 - Nhãn đúng/sai **chính thức** lấy từ `import-labels` (kết luận analyst, kèm ai/khi nào/căn cứ), không từ `label_correct`; `label_correct` chỉ là đối chiếu của người chấm.
-- Cột `kb_citations` có nội dung chỉ ở nhánh RAG → người chấm có thể đoán nhánh. Đây là rò rỉ ẩn nhánh đã biết; giảm bằng cách để người chấm chấm `citation_supports_claim` ở lượt riêng, sau khi đã chấm các tiêu chí còn lại.
+- `citation_supports_claim` **không** nằm trong bảng ẩn nhánh: chỉ nhánh RAG có trích dẫn KB, nên hiện trích dẫn sẽ lộ nhánh. Tiêu chí này chấm ở bảng riêng `rating/citations.csv` (chỉ các dòng RAG, **không** ẩn nhánh), làm **sau** khi đã chấm xong bảng chính; `import-scores` nhận cả hai bảng, cùng người chấm không bị coi là trùng.
 - Dòng mà AI không có câu trả lời hợp lệ (validator từ chối / `triage_failed`) **không** được đưa vào bảng chấm (analyst không bao giờ thấy nó); tỉ lệ này nằm ở `validator_rejection_rate`.
 - Nhiều người chấm: tool gộp mọi lượt chấm, **không** tính độ đồng thuận giữa người chấm (kappa…). Cỡ mẫu nhỏ: không kết luận ý nghĩa thống kê.

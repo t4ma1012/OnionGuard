@@ -167,3 +167,24 @@ def test_labels_import_and_validation(workdir: Path) -> None:
 
 def test_case_type_is_used_for_labels() -> None:
     assert isinstance(CASES[0], Case)
+
+
+def test_citation_criterion_is_on_its_own_sheet(workdir: Path) -> None:
+    """Only the RAG arm cites KB passages, so the blinded sheet must not show citations (it would reveal the arm)."""
+    sheet, key = sheets.export_sheet(read_jsonl(workdir / "results.jsonl"), baseline(workdir), RUBRIC, workdir, seed=3)
+    header = sheet.read_text(encoding="utf-8").splitlines()[0].split(",")
+    assert "kb_citations" not in header and sheets.CITATION_CRIT not in header
+    arm = {k["rating_id"]: k["arm"] for k in read_csv(key)}
+    cites = read_csv(sheet.with_name("citations.csv"))
+    assert cites and {arm[c["rating_id"]] for c in cites} == {"llm_rag"} and all(c["kb_citations"] for c in cites)
+    main = read_csv(sheet)
+    for r in main:
+        r |= {"rater": "r1", **{k: v for k, v in GOOD.items() if k != sheets.CITATION_CRIT}}
+    write_csv(sheet, list(main[0]), main)
+    sheets.import_scores(sheet, key, RUBRIC, workdir)
+    for c in cites:
+        c |= {"rater": "r1", sheets.CITATION_CRIT: "yes"}
+    cfile = sheet.with_name("citations.csv")
+    write_csv(cfile, list(cites[0]), cites)
+    new = sheets.import_scores(cfile, key, RUBRIC, workdir)  # same rater, other sheet: not a duplicate
+    assert {s["sheet"] for s in new} == {"citations"} and all(s["scores"] == {sheets.CITATION_CRIT: "yes"} for s in new)

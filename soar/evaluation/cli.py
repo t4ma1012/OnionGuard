@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from soar.evaluation import metrics as mt
-from soar.evaluation import sheets
+from soar.evaluation import ops, sheets
 from soar.evaluation.cases import Case, load_cases
 from soar.evaluation.rubric import load_rubric
 from soar.evaluation.runner import load_results, prepare_bundles, run
@@ -78,6 +78,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--rubric", default="config/eval/rubric.yaml")
     lb = add("import-labels", "import analyst-confirmed ground-truth labels")
     lb.add_argument("--sheet", required=True)
+    op = sub.add_parser("ops", help="latency / approval / safety metrics from a service audit log")
+    op.add_argument("--audit", required=True, help="audit.jsonl (rotated segments next to it are read too)")
     rp = add("report", "metrics report (markdown + CSV)")
     rp.add_argument("--prices", default="config/eval/prices.yaml")
     rp.add_argument("--root", default=".")
@@ -86,6 +88,10 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     a = _parser().parse_args(argv)
+    if a.cmd == "ops":
+        audit = Path(a.audit)
+        print(ops.to_markdown(ops.ops_metrics(audit), audit), end="")
+        return 0
     out = Path(a.out)
     try:
         cases = load_cases(a.cases)
@@ -120,7 +126,8 @@ def main(argv: list[str] | None = None) -> int:
             sheet, key = sheets.export_sheet(
                 load_results(out), read_jsonl(out / "baseline_results.jsonl"), load_rubric(a.rubric), out, a.seed
             )
-            print(f"give raters: {sheet}\nkeep away from raters: {key}")
+            cites = sheet.with_name("citations.csv")
+            print(f"give raters: {sheet}\nthen (RAG only, not blind): {cites}\nkeep away from raters: {key}")
         elif a.cmd == "import-scores":
             rows = sheets.import_scores(
                 Path(a.sheet), Path(a.key or out / "rating" / "key_DO_NOT_SHARE.csv"), load_rubric(a.rubric), out

@@ -40,6 +40,8 @@ WORKSHEET_COLS = [
     "notes",
 ]
 LABEL_COLS = ["case_id", "label", "analyst", "confirmed_at", "basis"]
+# Only the RAG arm has KB citations, so judging them reveals the arm: that criterion lives on its own sheet.
+CITATION_CRIT = "citation_supports_claim"
 NO_KB_PREFIX = "Không có ngữ cảnh KB"  # code-appended line that would reveal the arm; hidden from raters
 _SEP = ";"
 
@@ -152,9 +154,14 @@ def _present_baseline(row: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _sheet_criteria(rubric: Rubric, citations: bool) -> frozenset[str]:
+    return frozenset(c.id for c in rubric.criteria if (c.id == CITATION_CRIT) == citations)
+
+
 def export_sheet(
     results: list[dict[str, Any]], baseline: list[dict[str, Any]], rubric: Rubric, out: Path, seed: int | None = None
 ) -> tuple[Path, Path]:
+    """Blinded main sheet + key; also `rating/citations.csv` (RAG answers only, NOT blind) for citations."""
     items: list[tuple[dict[str, Any], dict[str, str], str]] = [
         (r, p, "results") for r in results if (p := _present_ai(r)) is not None
     ] + [(r, _present_baseline(r), "baseline") for r in baseline]
@@ -167,16 +174,13 @@ def export_sheet(
     order = sorted(ids)
     rng.shuffle(order)
     rng.shuffle(items)
-    sheet_rows, key_rows = [], []
+    sheet_rows, key_rows, cite_rows = [], [], []
     for rid, (r, p, src) in zip(order, items, strict=True):
-        sheet_rows.append(
-            {
-                "rating_id": rid,
-                "case_id": r["case_id"],
-                "bundle_file": str(Path("bundles") / f"{r['case_id']}.json"),
-                **p,
-            }
-        )
+        row = {"rating_id": rid, "case_id": r["case_id"], "bundle_file": str(Path("bundles") / f"{r['case_id']}.json")}
+        cites = p.pop("kb_citations")
+        sheet_rows.append({**row, **p})
+        if cites:
+            cite_rows.append({**row, "summary": p["summary"], "kb_citations": cites})
         key_rows.append(
             {"rating_id": rid, "case_id": r["case_id"], "arm": r["arm"], "repeat": r["repeat"], "source": src}
         )
@@ -189,24 +193,28 @@ def export_sheet(
         "evidence_cited",
         "missing_info",
         "action",
-        "kb_citations",
         "rater",
-        *[c.id for c in rubric.criteria],
+        *[c.id for c in rubric.criteria if c.id in _sheet_criteria(rubric, False)],
         "notes",
     ]
     sheet, key = out / "rating" / "sheet.csv", out / "rating" / "key_DO_NOT_SHARE.csv"
     write_csv(sheet, cols, sheet_rows)
     write_csv(key, ["rating_id", "case_id", "arm", "repeat", "source"], key_rows)
+    cite_cols = ["rating_id", "case_id", "bundle_file", "summary", "kb_citations", "rater", CITATION_CRIT, "notes"]
+    write_csv(out / "rating" / "citations.csv", cite_cols, cite_rows)
     return sheet, key
 
 
 def import_scores(sheet: Path, key: Path, rubric: Rubric, out: Path) -> list[dict[str, Any]]:
     keys = {k["rating_id"]: k for k in read_csv(key)}
     existing = read_jsonl(out / "scores.jsonl")
-    taken = {(s["rating_id"], s["rater"]) for s in existing}
+    rows = read_csv(sheet)
+    kind = "citations" if rows and "kb_citations" in rows[0] else "main"
+    only = _sheet_criteria(rubric, kind == "citations")
+    taken = {(s["rating_id"], s["rater"], s.get("sheet", "main")) for s in existing}
     errors, new = [], []
-    for n, r in enumerate(read_csv(sheet), start=2):
-        scores, errs = rubric.validate_row(r)
+    for n, r in enumerate(rows, start=2):
+        scores, errs = rubric.validate_row(r, only)
         if not scores and not errs:
             continue
         who = f"line {n} ({r.get('rating_id', '?')})"
@@ -215,11 +223,11 @@ def import_scores(sheet: Path, key: Path, rubric: Rubric, out: Path) -> list[dic
             errs.append("unknown rating_id (not in key)")
         if not r.get("rater"):
             errs.append("rater is required")
-        elif (r.get("rating_id"), r["rater"]) in taken:
+        elif (r.get("rating_id"), r["rater"], kind) in taken:
             errs.append(f"already scored by rater {r['rater']!r} (duplicate)")
         errors += [f"{who}: {e}" for e in errs]
         if not errs and k is not None:
-            taken.add((r["rating_id"], r["rater"]))
+            taken.add((r["rating_id"], r["rater"], kind))
             new.append(
                 {
                     "rating_id": k["rating_id"],
@@ -227,6 +235,7 @@ def import_scores(sheet: Path, key: Path, rubric: Rubric, out: Path) -> list[dic
                     "arm": k["arm"],
                     "repeat": int(k["repeat"]),
                     "rater": r["rater"],
+                    "sheet": kind,
                     "scores": scores,
                     "notes": r.get("notes", ""),
                     "imported_at": now_iso(),

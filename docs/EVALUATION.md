@@ -90,7 +90,7 @@ python -m soar.evaluation import-labels --out $OUT --sheet labels.csv
 Chấm tay (rubric: `config/eval/rubric.yaml`, giải thích `docs/eval/RUBRIC.md`):
 
 ```bash
-python -m soar.evaluation export-sheet --out $OUT                  # -> $OUT/rating/sheet.csv (đưa người chấm)
+python -m soar.evaluation export-sheet --out $OUT                  # -> $OUT/rating/sheet.csv (ẩn nhánh) + rating/citations.csv (RAG, chấm sau)
                                                                     #    $OUT/rating/key_DO_NOT_SHARE.csv (giữ kín)
 # người chấm điền cột rater + các cột tiêu chí; mỗi người một bản sao của sheet.csv
 python -m soar.evaluation import-scores --out $OUT --sheet rater1.csv   # key mặc định = rating/key_DO_NOT_SHARE.csv
@@ -150,7 +150,7 @@ Chưa nằm trong tool (vẫn thuộc `fixtures/run_evaluation.py` / lab): độ
 - 5 ca fixture ≠ lab thật; mọi con số fixture là kiểm tra pipeline. Với `n` nhỏ không có ý nghĩa thống kê, báo cáo không đưa p-value/khoảng tin cậy.
 - `grounding_rate` kiểm tồn tại, không kiểm *đúng nghĩa* của nhận định phi-`normalized_alert`; phần đó do người chấm (`grounded`, `hallucination_flag`).
 - `calibrated=false`: không báo cáo calibration của `confidence`.
-- Ẩn nhánh không hoàn hảo (cột `kb_citations`); không có chỉ số đồng thuận giữa người chấm.
+- Bảng chính không còn cột trích dẫn KB; tiêu chí trích dẫn chấm ở `citations.csv` riêng, bảng này không ẩn nhánh được (chỉ RAG có trích dẫn). Không có chỉ số đồng thuận giữa người chấm.
 - Chưa đo độ trễ end-to-end và chi phí thật cho tới khi có lần chạy `configured` và giá điền vào `config/eval/prices.yaml` (giá lấy từ trang giá hiện hành của nhà cung cấp, ghi URL + ngày vào trường `source`; không đoán).
 
 ## 9. Kiểm thử công cụ

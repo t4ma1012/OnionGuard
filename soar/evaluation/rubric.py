@@ -45,12 +45,13 @@ class Rubric(StrictModel):
     version: int
     criteria: list[Criterion]
 
-    def validate_row(self, row: dict[str, str]) -> tuple[dict[str, Any], list[str]]:
-        """(parsed scores, errors). A row with no criterion filled is `({}, [])` = not rated yet."""
-        filled = [c for c in self.criteria if row.get(c.id, "") != ""]
+    def validate_row(self, row: dict[str, str], only: frozenset[str] | None = None) -> tuple[dict[str, Any], list[str]]:
+        """(parsed scores, errors) over the criteria in *only* (default all). Nothing filled = `({}, [])`."""
+        crits = [c for c in self.criteria if only is None or c.id in only]
+        filled = [c for c in crits if row.get(c.id, "") != ""]
         if not filled:
             return {}, []
-        errors = [f"{c.id}: required once a row is started" for c in self.criteria if row.get(c.id, "") == ""]
+        errors = [f"{c.id}: required once a row is started" for c in crits if row.get(c.id, "") == ""]
         errors += [e for c in filled if (e := c.check(row[c.id])) is not None]
         if errors:
             return {}, errors
