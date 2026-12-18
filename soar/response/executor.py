@@ -28,6 +28,7 @@ from soar.response.state_store import ActionStore, StoredAction, utcnow
 LIVE_FLAG = "SOAR_EXECUTOR_LIVE"
 WRAPPER = "/usr/local/sbin/soar_contain.sh"
 ACTION_ID_RE = re.compile(r"^ACT-\d{8}-[0-9a-f]{8}$")
+TAG_RE = re.compile(r"SOAR-(ACT-\d{8}-[0-9a-f]{8})")
 RC_OK, RC_ABSENT, RC_MISMATCH = 0, 3, 4
 # last_error markers; the approver's messages are chosen from them, so a claim is only made when checked.
 CHECKED_ABSENT = "asked the victim: no such rule"
@@ -121,6 +122,17 @@ class Executor:
         rc, _ = await self.shell.run(str(action.management_ip), args)
         self.audit.append("victim_command", {"action_id": action.action_id, "verb": verb, "ip": ip, "rc": rc})
         return rc
+
+    async def list_tags(self, management_ip: str) -> set[str]:
+        """Action ids of every ``SOAR-<action_id>`` rule on one inventory host (read-only)."""
+        if self.shell is None:
+            raise RuntimeError("dry-run executor never contacts a victim")
+        if management_ip not in {str(h.management_ip) for h in self.settings.inventory}:
+            raise ValueError("management_ip is not in the inventory")
+        rc, out = await self.shell.run(management_ip, ["list"])
+        if rc != RC_OK:
+            raise VictimUnreachable(f"list failed with exit code {rc}")  # never read as "no rules"
+        return {m.group(1) for m in (TAG_RE.fullmatch(w) for w in out.split()) if m}
 
     async def status(self, action: StoredAction) -> RuleStatus:
         rc = await self.call(action, "check")

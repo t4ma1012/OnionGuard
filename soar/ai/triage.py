@@ -2,6 +2,8 @@
 
 Fallback to rule-based triage only when the LLM is unavailable (§12.2), also when that happens at the
 repair. Two invalid LLM outputs are `triage_failed`; invalid output is never forwarded. Nothing here executes actions.
+A first answer the provider itself rejected as invalid JSON gets the repair turn; if that fails too, the
+rule-based fallback is used as before the repair existed (it used to go straight to the fallback).
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ from typing import Any, Literal
 
 from soar.ai.fallback_rules import rule_based_triage
 from soar.ai.llm.base import LLMClient, LLMResponse, LLMUnavailable
+from soar.ai.llm.openai_compat import LLMInvalidOutput
 from soar.ai.prompt import build_prompt, build_repair_prompt
 from soar.ai.validator import ValidationResult, validate_triage
 from soar.common.audit import AuditLog
@@ -21,6 +24,7 @@ from soar.integration.evidence import verify_bundle
 from soar.rag.store import KnowledgeBase
 
 NO_KB_CONTEXT = "Không có ngữ cảnh KB: RAG không trả về tài liệu phù hợp"
+PROVIDER_REJECTED = "provider rejected the output: not valid JSON (json_validate_failed)"
 
 
 @dataclass
@@ -58,16 +62,19 @@ class TriageService:
         kb_ids = frozenset(str(c.get("doc_id")) for c in rag_chunks or [])
         out = TriageOutcome("triage_failed", None)
         user = parts.user
+        rejected = False
         for attempt in (1, 2):  # first try + exactly one repair
             out.attempts = attempt
             try:
                 resp = await self.llm.complete(parts.system, user, max_tokens=self.max_tokens)
             except LLMUnavailable as e:
-                fallback = self._fallback(bundle, rag_chunks, str(e))
-                if attempt == 2:  # no repair to be had (e.g. quota): the alert still goes out, on rules alone
-                    fallback.attempts, fallback.usage = attempt, out.usage
-                    fallback.warnings += out.errors
-                return self._finish(bundle, fallback)
+                if isinstance(e, LLMInvalidOutput) and attempt == 1:
+                    rejected = True
+                    out.errors.append(f"attempt 1: {PROVIDER_REJECTED}")
+                    out.usage.append({"provider_rejected": True, "output_sha256": sha256_hex(e.generation)})
+                    user = parts.user + "\n\n" + build_repair_prompt(e.generation, [PROVIDER_REJECTED], parts.nonce)
+                    continue
+                return self._finish(bundle, self._late_fallback(bundle, rag_chunks, str(e), out))
             out.usage.append(_usage(resp))
             res = validate_triage(resp.text, bundle, self.settings, kb_ids)
             if res.ok:
@@ -75,7 +82,19 @@ class TriageService:
             out.errors += [f"attempt {attempt}: {e}" for e in res.errors]
             out.usage[-1]["output_sha256"] = sha256_hex(resp.text)
             user = parts.user + "\n\n" + build_repair_prompt(resp.text, res.errors, parts.nonce)
+        if rejected:  # never worse than before the repair turn existed: rules, not silence
+            fallback = self._late_fallback(bundle, rag_chunks, "repair after json_validate_failed failed", out)
+            return self._finish(bundle, fallback)
         return self._finish(bundle, out)
+
+    def _late_fallback(
+        self, bundle: EvidenceBundle, rag_chunks: list[dict[str, Any]] | None, why: str, out: TriageOutcome
+    ) -> TriageOutcome:
+        fallback = self._fallback(bundle, rag_chunks, why)
+        if out.attempts == 2:  # no repair to be had (e.g. quota): the alert still goes out, on rules alone
+            fallback.attempts, fallback.usage = out.attempts, out.usage
+            fallback.warnings += out.errors
+        return fallback
 
     def _retrieve(self, bundle: EvidenceBundle, kb: KnowledgeBase) -> list[dict[str, Any]]:
         """Query from the deterministic rule-based reading of the bundle, never from LLM output."""

@@ -29,8 +29,14 @@ OPS = ("view_evidence", "view_ai", "approve", "reject", "more_context")
 DECISION_OPS = frozenset({"approve", "reject"})
 ROLLBACK_OP = "rollback"  # undo a mis-clicked approval: offered only while the action is active
 ALL_OPS = (*OPS, ROLLBACK_OP)
+# Close a needs_review: only on the alarm message that announces it, never in the alert thread.
+RESOLVE_OP = "resolve_review"
+RESOLVE_TTL = timedelta(hours=24)  # a review can wait for a night; an expired press gets a fresh button
 # approve and rollback are not listed: their minimum role comes from the policy stored on the action.
-_MIN_ROLE = {"view_evidence": "viewer", "view_ai": "viewer", "more_context": "analyst", "reject": "analyst"}
+_MIN_ROLE = {
+    "view_evidence": "viewer", "view_ai": "viewer", "more_context": "analyst", "reject": "analyst",
+    RESOLVE_OP: "senior_analyst",
+}
 _TOKEN_PREFIX = "cbk_"
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS callback_tokens (
@@ -38,6 +44,11 @@ CREATE TABLE IF NOT EXISTS callback_tokens (
     chat_id INTEGER NOT NULL, issued_at TEXT NOT NULL, expires_at TEXT NOT NULL, state TEXT NOT NULL
 )
 """
+# A senior analyst's decision to close a needs_review, waiting for the act loop to check the victim.
+_RESOLUTIONS = (
+    "CREATE TABLE IF NOT EXISTS review_resolutions (action_id TEXT PRIMARY KEY, analyst INTEGER NOT NULL, "
+    "requested_at TEXT NOT NULL)"
+)
 
 
 class Analyst(StrictModel):
@@ -88,6 +99,7 @@ class CallbackService:
         self.store, self.audit, self.token_ttl, self.clock = store, audit, token_ttl, clock
         self.analysts: Mapping[int, Analyst] = {a.user_id: a for a in analysts}
         store.conn.execute(_SCHEMA)
+        store.conn.execute(_RESOLUTIONS)
 
     def issue(self, action: StoredAction, chat_id: int, ops: Sequence[str] = OPS) -> dict[str, str]:
         """One CSPRNG token per button; the token itself carries no information."""
@@ -95,10 +107,10 @@ class CallbackService:
         tokens: dict[str, str] = {}
         with transaction(self.store.conn):
             for op in ops:
-                if op not in ALL_OPS:
+                if op not in (*ALL_OPS, RESOLVE_OP):
                     raise ValueError(f"unknown op {op!r}")
                 token = _TOKEN_PREFIX + secrets.token_urlsafe(16)
-                expires = now + self.token_ttl
+                expires = now + (RESOLVE_TTL if op == RESOLVE_OP else self.token_ttl)
                 if op == ROLLBACK_OP:  # must outlive the latest possible approval plus the whole block
                     expires = action.approval_expires_at + timedelta(minutes=action.duration_minutes)
                 self.store.conn.execute(
@@ -150,6 +162,8 @@ class CallbackService:
             return deny("already_processed", action)
         if op == ROLLBACK_OP and action.state != ActionState.ACTIVE:  # 7
             return deny("already_processed", action)
+        if op == RESOLVE_OP and action.state != ActionState.NEEDS_REVIEW:  # 7
+            return deny("already_processed", action)
         now = self.clock()
         if now >= datetime.fromisoformat(str(row["expires_at"])) or (
             op in DECISION_OPS and now >= action.approval_expires_at
@@ -159,7 +173,7 @@ class CallbackService:
             return deny("expired", action)
         if not secrets.compare_digest(str(row["nonce"]), action.nonce):  # 5
             return deny("nonce_mismatch", action)
-        if op not in DECISION_OPS and op != ROLLBACK_OP:
+        if op not in DECISION_OPS and op not in (ROLLBACK_OP, RESOLVE_OP):
             return CallbackResult(True, "view", op, action_id, action.state)
 
         # Atomic: consume the token and move the action in ONE transaction, re-checked under the write lock.
@@ -171,7 +185,14 @@ class CallbackService:
             current = self.store.get(action_id)
             updated = None
             if used == 1 and current is not None:
-                if op == ROLLBACK_OP:  # only bring the expiry forward: the reconciler removes and verifies
+                if op == RESOLVE_OP:  # only record the decision: the act loop asks the victim first
+                    if current.state == ActionState.NEEDS_REVIEW:
+                        self.store.conn.execute(
+                            "INSERT OR IGNORE INTO review_resolutions VALUES (?, ?, ?)",
+                            (action_id, u.from_id, now.isoformat()),
+                        )
+                        updated = current
+                elif op == ROLLBACK_OP:  # only bring the expiry forward: the reconciler removes and verifies
                     updated = self.store.transition_in_txn(
                         action_id, (ActionState.ACTIVE,), {"expires_at": self.clock()}
                     )
@@ -181,5 +202,5 @@ class CallbackService:
                     )
         if updated is None:
             return deny("already_processed", self.store.get(action_id))
-        code = "rollback_requested" if op == ROLLBACK_OP else new_state.value
+        code = {ROLLBACK_OP: "rollback_requested", RESOLVE_OP: "resolve_requested"}.get(op, new_state.value)
         return CallbackResult(True, code, op, action_id, updated.state)
