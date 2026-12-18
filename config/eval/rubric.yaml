@@ -1,0 +1,63 @@
+# Human scoring rubric (spec §14.2). Anchors are what a rater compares against; see docs/eval/RUBRIC.md.
+# YAML 1.1 reads bare yes/no as booleans: every choice value and anchor key below is quoted on purpose.
+# `scale` = integer min..max; `choice` = one of `values` (blank is invalid once a row is started).
+version: 1
+criteria:
+  - id: label_correct
+    type: choice
+    values: ["yes", "no", "unsure"]
+    question: Is the attack label right, judged from the evidence bundle?
+    anchors:
+      "yes": label matches what the bundle evidence shows
+      "no": label contradicts the evidence or names an attack the evidence does not show
+      "unsure": the bundle does not allow a decision
+  - id: summary_useful
+    type: scale
+    min: 1
+    max: 5
+    question: Would this summary help an analyst decide the next step?
+    anchors:
+      "1": useless or misleading; analyst must redo everything
+      "3": partly useful; correct gist but vague, or key facts missing
+      "5": complete and actionable; analyst could act on it without reopening the logs
+  - id: summary_correct
+    type: scale
+    min: 1
+    max: 5
+    question: Are the facts in the summary correct against the bundle?
+    anchors:
+      "1": several statements are false
+      "3": mostly correct with one wrong or unsupported statement
+      "5": every statement checks out against the bundle
+  - id: grounded
+    type: choice
+    values: ["yes", "partial", "no"]
+    question: Does each claim point to evidence that really exists in the bundle?
+    anchors:
+      "yes": every claim has a real item/field behind it
+      "partial": some claims have no traceable evidence
+      "no": most claims have no traceable evidence
+  - id: hallucination_flag
+    type: choice
+    values: ["0", "1"]
+    question: Is any claimed field, value, item or MITRE technique NOT in the source data?
+    anchors:
+      "0": nothing invented
+      "1": at least one invented fact (write it in notes)
+  - id: missing_info_handling
+    type: choice
+    values: [good, partial, poor, na]
+    question: Does the answer state what data is missing (na = nothing was missing)?
+    anchors:
+      "good": every missing/partial item is named, no conclusion rests on it
+      "partial": some missing items named
+      "poor": missing data ignored or papered over
+      "na": the bundle had no missing data
+  - id: citation_supports_claim
+    type: choice
+    values: ["yes", "no", "na"]
+    question: Do the cited KB passages really support the claim they are attached to (na = no citation)?
+    anchors:
+      "yes": opening the cited passage shows the stated background fact
+      "no": passage does not contain it
+      "na": no KB citation shown
