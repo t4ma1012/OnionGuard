@@ -40,5 +40,7 @@ HF_HUB_OFFLINE=1 .venv-rag/bin/python -m soar.rag.eval --semantic <model_dir>
 .venv/bin/python -m soar.evaluation report --out /tmp/eval1
 ```
 
+**Trạng thái triển khai 18:20:** *deployed + verified lab thật*: RAG ngữ nghĩa/FAISS trên VM5 (chỉ mục persist, 1,24 GB RSS), PCAP qua SFTP, executor VIC + tự gỡ rule + đường VM5→VIC (IP giả), DRY-RUN/audit. *implemented, chưa verified lab*: Telegram thật (Từ chối/Thêm ngữ cảnh/Duyệt/Gỡ chặn), lỗi JSON provider, containment LIVE qua workflow, đo độ trễ/tỷ lệ duyệt. *PENDING*: đánh giá baseline/LLM/LLM+RAG thật. Chặn chung: VM không ra Internet (NAT VMnet8 treo, cần restart `VMware NAT Service` bằng admin).
+
 Cập nhật 2026-12-18 (chiều): người dùng đã cho phép triển khai/kiểm thử trên lab (trừ quay video). **Lab đang tắt** nên mọi cột "lab thật" ở trên giữ nguyên, không có số mới; việc cần làm và thứ tự: `docs/LAB_XAC_MINH_2026-12-18.md`.
 Vẫn ngoài phạm vi: quay video; mọi phép đo bằng dịch vụ trả phí mới.
