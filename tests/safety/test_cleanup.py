@@ -61,7 +61,8 @@ async def test_approved_but_not_yet_applied_is_never_applied(tmp_path: Path) -> 
         await cleanup.run_once()
         rig.clock.now += timedelta(hours=1)
     action = cleanup.executor.store.list(*ActionState)[0]
-    assert action.state == ActionState.APPROVED and victim.calls == [] and victim.rules() == []
+    assert action.state == ActionState.APPROVED and victim.rules() == []
+    assert [c for c in victim.calls if c[0] != "list"] == []  # the app before the cut only listed rules
     assert len(rig.server.calls) == sent  # no Telegram at all
 
     # even someone calling the executor directly cannot get a rule onto the victim

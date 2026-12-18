@@ -330,6 +330,8 @@ class App:
         """Expire and roll back first (never held up by a new execution), then execute approvals."""
         self.wake.clear()
         await self.flow.reconcile()
+        await self.flow.scan_orphans()
+        await self.flow.process_resolutions()
         await self.flow.process_approved()
         await self.flow.sync_reports()
         self.outbox.set()

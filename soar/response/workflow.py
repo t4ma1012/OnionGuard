@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import timedelta
+from uuid import uuid4
 
 from soar.ai.triage import TriageOutcome
 from soar.common.models import ActionState, EvidenceBundle
 from soar.response.executor import APPLIED_UNCONFIRMED, CHECKED_ABSENT, UNKNOWN, Executor
 from soar.response.policy import ContainRequest, PolicyEngine
-from soar.response.reconciler import Reconciler
+from soar.response.reconciler import LATE_APPLY, Reconciler
 from soar.response.state_store import StoredAction
 from soar.telegram import render
 from soar.telegram.bot import SocBot
@@ -131,6 +132,27 @@ class ResponseWorkflow:
         await self._report([a.action_id for a in changed])
         return changed
 
+    async def scan_orphans(self) -> None:
+        """SOAR-* rules on the victims that the store does not account for (§10.3b)."""
+        changed, notices = await self.reconciler.scan_orphans()
+        await self._report([a.action_id for a in changed])
+        for key, body in notices:
+            await self.bot.notice(key, body)
+
+    async def process_resolutions(self) -> None:
+        """Senior analysts' decisions to close a needs_review; safe to repeat after a crash."""
+        conn = self.store.conn
+        rows = conn.execute("SELECT action_id, analyst FROM review_resolutions ORDER BY requested_at").fetchall()
+        for row in rows:
+            action_id = str(row["action_id"])
+            after, outcome = await self.reconciler.resolve_review(action_id, int(row["analyst"]))
+            conn.execute("DELETE FROM review_resolutions WHERE action_id = ?", (action_id,))
+            await self.bot.progress(action_id, f"🧹 {outcome}")
+            await self._report([action_id])
+            if after is not None and after.state == ActionState.NEEDS_REVIEW:  # the used button needs a successor
+                await self.bot.notice(f"review:{uuid4().hex[:8]}:{action_id}",
+                                      f"🆘 {action_id}: review chưa đóng ({outcome}).", review=after)
+
     async def sync_reports(self) -> None:
         """Report any state change that was committed but not yet announced (e.g. power cut in between)."""
         rows = self.store.conn.execute(
@@ -151,7 +173,7 @@ class ResponseWorkflow:
             await self.bot.progress(action_id, f"⚙️ {mode}state={a.state.value}{until}{error}")
             alarm = _alarm(a, error)
             if alarm is not None:
-                await self.bot.notice(*alarm)
+                await self.bot.notice(*alarm, review=a if a.state == ActionState.NEEDS_REVIEW else None)
             self.store.conn.execute("INSERT OR REPLACE INTO action_reports VALUES (?, ?)", (action_id, a.state.value))
 
 
@@ -165,6 +187,13 @@ def _alarm(a: StoredAction, error: str) -> tuple[str, str] | None:
             else f"Không lệnh chặn nào được gửi tới VIC cho yêu cầu này (không kiểm tra VIC): IP {ip}, máy {host}."
         )
         return f"failed:{a.action_id}", f"⚠️ {a.action_id}: THẤT BẠI. {what} Muốn chặn cần một yêu cầu mới.{error}"
+    if a.state == ActionState.ACTIVE and last == LATE_APPLY:
+        until = f" Rule được gỡ khi hết hạn {a.expires_at:%H:%M:%S} UTC." if a.expires_at else ""
+        return (
+            f"late:{a.action_id}",
+            f"🆘 {a.action_id}: IP {ip} ĐANG bị chặn trên {host} dù trước đó báo thất bại "
+            f"(lệnh chặn tới VIC muộn).{until}",
+        )
     if a.state == ActionState.EXECUTING and last.startswith(UNKNOWN):
         return (
             f"unknown:{a.action_id}",

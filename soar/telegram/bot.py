@@ -16,6 +16,7 @@ from soar.telegram.api import Button, TelegramClient, TelegramError
 from soar.telegram.callbacks import (
     ALL_OPS,
     DECISION_OPS,
+    RESOLVE_OP,
     ROLLBACK_OP,
     CallbackResult,
     CallbackService,
@@ -38,6 +39,8 @@ def _shown(op: str, state: ActionState | None) -> bool:
         return state == ActionState.PENDING
     if op == ROLLBACK_OP:
         return state == ActionState.ACTIVE
+    if op == RESOLVE_OP:
+        return state == ActionState.NEEDS_REVIEW
     return True
 
 
@@ -83,12 +86,16 @@ class SocBot:
         self._queue(key, body, action)
         await self._deliver()
 
-    async def notice(self, key: str, body: str) -> None:
-        """A new plain message (it rings the phone, unlike an edit), sent once per *key*."""
-        self._queue(key, render.fit(body), None)
+    async def notice(self, key: str, body: str, review: StoredAction | None = None) -> None:
+        """A new plain message (it rings the phone, unlike an edit), sent once per *key*.
+
+        With *review*, it carries the senior analyst's button that closes that needs_review; *key* must
+        then end with ``:<action_id>``.
+        """
+        self._queue(key, render.fit(body), review, (RESOLVE_OP,))
         await self._deliver()
 
-    def _queue(self, key: str, body: str, action: StoredAction | None) -> None:
+    def _queue(self, key: str, body: str, action: StoredAction | None, ops: Sequence[str] = ALL_OPS) -> None:
         for analyst in self.callbacks.analysts.values():
             if self.store.conn.execute(
                 "SELECT 1 FROM tg_threads WHERE action_id = ? AND chat_id = ?", (key, analyst.chat_id)
@@ -96,8 +103,8 @@ class SocBot:
                 continue
             stored: list[list[str]] = []
             if action is not None:
-                tokens = self.callbacks.issue(action, analyst.chat_id, ALL_OPS)
-                stored = [[op, render.text(op, self.lang), tokens[op]] for op in ALL_OPS]
+                tokens = self.callbacks.issue(action, analyst.chat_id, ops)
+                stored = [[op, render.text(op, self.lang), tokens[op]] for op in ops]
             self.store.conn.execute(
                 "INSERT INTO tg_threads VALUES (?, ?, 0, ?, ?, 1)", (key, analyst.chat_id, body, json.dumps(stored))
             )
@@ -138,7 +145,7 @@ class SocBot:
                 key, chat_id, body = str(row["action_id"]), int(row["chat_id"]), str(row["text"])
                 if chat_id not in {a.chat_id for a in self.callbacks.analysts.values()}:
                     continue  # no longer an analyst: nothing more is sent there
-                action = self.store.get(key)
+                action = self.store.get(key.rsplit(":", 1)[-1])  # "<action_id>" or "<kind>:...:<action_id>"
                 state = None if action is None else action.state
                 buttons = [Button(label, data) for op, label, data in json.loads(row["buttons"]) if _shown(op, state)]
                 message_id = int(row["message_id"])
@@ -170,6 +177,11 @@ class SocBot:
             await self._reply(analyst.chat_id, reply)
             if r.code == "expired" and r.action_id:
                 await self.progress(r.action_id, f"⌛ {reply}")
+            action = self.store.get(r.action_id or "")
+            # A used or expired close button of a review that is still open: a fresh one (identity already checked).
+            if r.op == RESOLVE_OP and action is not None and action.state == ActionState.NEEDS_REVIEW:
+                await self.notice(f"review:{uuid4().hex[:8]}:{action.action_id}",
+                                  f"🆘 {action.action_id}: needs_review, cần người xử lý (nút mới).", review=action)
             return r
         assert r.action_id is not None
         if r.op == "approve":
@@ -178,6 +190,9 @@ class SocBot:
         elif r.op == ROLLBACK_OP:
             await self.progress(r.action_id, f"↩️ {render.text('rollback_requested', self.lang)} ({update.from_id})")
             await self.on_approved(r.action_id)  # wakes the same loop, whose reconciler removes the rule
+        elif r.op == RESOLVE_OP:
+            await self.progress(r.action_id, f"🧹 {render.text('resolve_requested', self.lang)} ({update.from_id})")
+            await self.on_approved(r.action_id)  # wakes the act loop, which checks the victim before closing
         elif r.op == "reject":
             await self.progress(r.action_id, f"⛔ {render.text('rejected', self.lang)} ({update.from_id})")
         else:

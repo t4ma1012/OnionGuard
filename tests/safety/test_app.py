@@ -68,7 +68,9 @@ class Rig:
         return ActionStore(self.app.actions).list(*ActionState)
 
     def approvals_asked(self) -> list[int]:
-        return [i for i, m in self.server.messages.items() if "reply_markup" in m]
+        # the approval thread only, not a needs_review alarm with its close button
+        threads = self.server.messages.items()
+        return [i for i, m in threads if "reply_markup" in m and "Bằng chứng" in str(m["reply_markup"])]
 
     def press(self, op: int = APPROVE) -> None:
         [message_id] = self.approvals_asked()
@@ -149,7 +151,7 @@ async def test_approval_survives_a_power_cut_and_runs_exactly_once(tmp_path: Pat
     await rig.cycle()
     rig.press()
     await app.telegram_once()  # approval recorded, then the power goes
-    assert rig.victim is not None and rig.victim.calls == []
+    assert rig.victim is not None and writes(rig.victim) == []
     await rig.power_cut()
     await rig.cycle(3)
     assert one_action_one_request(rig).state == ActionState.ACTIVE
@@ -184,6 +186,11 @@ async def test_power_cut_right_after_the_rule_was_added(tmp_path: Path) -> None:
     rig.clock.now += timedelta(minutes=31)
     await rig.cycle(3)
     assert one_action_one_request(rig).state == ActionState.ROLLED_BACK and victim.rules() == []
+
+
+def writes(victim: FakeVictim) -> list[list[str]]:
+    """Every call but the read-only orphan scan ("list")."""
+    return [c for c in victim.calls if c[0] != "list"]
 
 
 def alarms(rig: Rig, *words: str) -> list[str]:
@@ -222,7 +229,7 @@ async def test_restart_with_no_rule_on_the_victim_says_not_blocked_after_asking(
     await rig.cycle(3)
     assert one_action_one_request(rig).state == ActionState.FAILED
     assert len(alarms(rig, "Đã hỏi VIC", "CHƯA bị chặn")) == 1
-    assert {c[0] for c in victim.calls[calls:]} == {"check"} and victim.rules() == []
+    assert {c[0] for c in victim.calls[calls:]} - {"list"} == {"check"} and victim.rules() == []
 
 
 async def test_restart_with_an_unreachable_victim_never_claims_not_blocked(tmp_path: Path) -> None:
