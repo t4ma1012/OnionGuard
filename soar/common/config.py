@@ -29,6 +29,7 @@ _ENV_OVERRIDABLE_FIELDS: tuple[str, ...] = (
     "evidence_before_seconds",
     "evidence_after_seconds",
     "pcap_max_bytes",
+    "pcap_dir",
     "bundle_max_bytes",
     "evidence_max_items_per_type",
     "lab_cidr",
@@ -102,6 +103,7 @@ class Settings(BaseModel):
     evidence_before_seconds: int = Field(default=300, ge=0)
     evidence_after_seconds: int = Field(default=60, ge=0)
     pcap_max_bytes: int = Field(default=2048, gt=0)
+    pcap_dir: str | None = None  # SO free: /nsm/suripcap/1 (so-pcap.<epoch>); None = no PCAP evidence
     # Phase 5/6. Real execution is NOT a setting: only the SOAR_EXECUTOR_LIVE=1 environment flag enables it.
     approval_ttl_seconds: int = Field(default=900, gt=0, le=3600)
     # soar.app. Actions live in their own database so log ingestion never blocks approval or rollback.

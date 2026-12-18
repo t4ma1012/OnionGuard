@@ -73,9 +73,7 @@ class Lab:
 
     async def approve(self) -> StoredAction:
         action = await self.propose()
-        r = await self.bot.handle_callback(
-            CallbackUpdate(self.token(), SENIOR.user_id, SENIOR.chat_id, "private")
-        )
+        r = await self.bot.handle_callback(CallbackUpdate(self.token(), SENIOR.user_id, SENIOR.chat_id, "private"))
         assert r.accepted and self.approvals == [action.action_id]
         return action
 
@@ -114,14 +112,20 @@ async def test_full_chain_apply_verify_expire_rollback(tmp_path: Path) -> None:
     assert env.victim is not None
     action = await env.activate()
     [rule] = env.victim.rules()
-    assert rule == f'INPUT -i ens34 -s 10.10.10.10 -m comment --comment SOAR-{action.action_id} -j DROP'
+    assert rule == f"INPUT -i ens34 -s 10.10.10.10 -m comment --comment SOAR-{action.action_id} -j DROP"
     assert await env.flow.reconcile() == []  # healthy: nothing changes
     env.clock.now += timedelta(minutes=30)
     [done] = await env.flow.reconcile()
     assert done.state == ActionState.ROLLED_BACK and env.victim.rules() == []
     log = env.audit_text()
-    for event in ("action_pending", "callback_accepted", "policy_allowed", "action_executing", "action_active",
-                  "action_rolled_back"):
+    for event in (
+        "action_pending",
+        "callback_accepted",
+        "policy_allowed",
+        "action_executing",
+        "action_active",
+        "action_rolled_back",
+    ):
         assert event in log
     thread = next(m for m in env.tg.messages.values() if m.buttons).text
     assert "Policy: PASSED" in thread and "rolled_back" in thread
@@ -172,7 +176,9 @@ async def test_live_mode_needs_the_exact_flag(tmp_path: Path, flag: dict[str, st
     with pytest.raises(FileNotFoundError):  # the flag alone is not enough without key and known_hosts
         executor_from_env(
             env.settings.model_copy(update={"exec_ssh_key_path": str(tmp_path / "nokey")}),
-            env.store, env.audit, {"SOAR_EXECUTOR_LIVE": "1"},
+            env.store,
+            env.audit,
+            {"SOAR_EXECUTOR_LIVE": "1"},
         )
 
 
@@ -219,7 +225,20 @@ async def test_naive_src_ip_choice_would_block_the_victim_and_is_denied(tmp_path
     assert "protected asset" in reasons or "equals the victim" in reasons
 
 
-@pytest.mark.parametrize("ip", ["10.10.1.30", "10.10.1.2", "192.168.94.133", "192.168.94.2", "10.10.1.1", "192.168.17.130", "192.168.17.131", "192.168.17.132", "192.168.17.2"])
+@pytest.mark.parametrize(
+    "ip",
+    [
+        "10.10.1.30",
+        "10.10.1.2",
+        "192.168.94.133",
+        "192.168.94.2",
+        "10.10.1.1",
+        "192.168.17.130",
+        "192.168.17.131",
+        "192.168.17.132",
+        "192.168.17.2",
+    ],
+)
 async def test_tc11_protected_networks_are_never_blocked(tmp_path: Path, ip: str) -> None:
     env = await lab(tmp_path)
     assert "protected network" in " ".join(
@@ -228,8 +247,18 @@ async def test_tc11_protected_networks_are_never_blocked(tmp_path: Path, ip: str
 
 
 @pytest.mark.parametrize(
-    "ip", ["10.10.10.20", "10.10.10.30", "10.10.10.1", "127.0.0.1", "255.255.255.255", "224.0.0.1",
-           "10.10.10.255", "8.8.8.8", "not-an-ip"],
+    "ip",
+    [
+        "10.10.10.20",
+        "10.10.10.30",
+        "10.10.10.1",
+        "127.0.0.1",
+        "255.255.255.255",
+        "224.0.0.1",
+        "10.10.10.255",
+        "8.8.8.8",
+        "not-an-ip",
+    ],
 )
 async def test_other_forbidden_block_targets(tmp_path: Path, ip: str) -> None:
     env = await lab(tmp_path)
@@ -252,8 +281,14 @@ async def test_tc13_missing_target_information_is_denied(tmp_path: Path, name: s
 async def test_tc09_missing_evidence_is_denied(tmp_path: Path) -> None:
     env = await lab(tmp_path)
     # the lab has no ftp.log: a policy that needs 530 replies is simply false
-    ftp530 = Predicate(field="reply_code", operator="count_eq_ge", value=20, match_value=530,
-                       time_window_seconds=60, evidence_source="ev_bundle.evidence_items[zeek_ftp_log]")
+    ftp530 = Predicate(
+        field="reply_code",
+        operator="count_eq_ge",
+        value=20,
+        match_value=530,
+        time_window_seconds=60,
+        evidence_source="ev_bundle.evidence_items[zeek_ftp_log]",
+    )
     assert not evaluate_predicate(ftp530, env.bundle)
     stripped = env.bundle.model_copy(deep=True)
     stripped.evidence_items = [i for i in stripped.evidence_items if i.type != "zeek_conn_summary"]
@@ -505,9 +540,7 @@ async def test_rollback_survives_a_grown_protected_list(tmp_path: Path) -> None:
     env = await lab(tmp_path)
     assert env.victim is not None
     action = await env.activate()
-    env.settings = env.settings.model_copy(
-        update={"protected_assets": [*env.settings.protected_assets, "10.10.10.10"]}
-    )
+    env.settings = env.settings.model_copy(update={"protected_assets": [*env.settings.protected_assets, "10.10.10.10"]})
     env.boot()
     env.clock.now += timedelta(minutes=31)
     await env.flow.reconcile()
@@ -542,15 +575,34 @@ AID = "ACT-20261201-0badc0de"
 @pytest.mark.parametrize(
     "args",
     [
-        *(["add", AID, ip, "30"] for ip in (
-            "10.10.1.30", "10.10.1.20", "192.168.94.133", "10.10.10.20", "10.10.10.30", "10.10.10.1",
-            "10.10.10.0", "10.10.10.255", "10.10.10.0/24", "10.10.10.010", "10.10.10.10 -j ACCEPT",
-            "10.10.10.10;id",
-        )),
+        *(
+            ["add", AID, ip, "30"]
+            for ip in (
+                "10.10.1.30",
+                "10.10.1.20",
+                "192.168.94.133",
+                "10.10.10.20",
+                "10.10.10.30",
+                "10.10.10.1",
+                "10.10.10.0",
+                "10.10.10.255",
+                "10.10.10.0/24",
+                "10.10.10.010",
+                "10.10.10.10 -j ACCEPT",
+                "10.10.10.10;id",
+            )
+        ),
         *(["add", AID, "10.10.10.10", ttl] for ttl in ("0", "121", "030", "-5", "abc", "30;id", "")),
-        ["add", "ACT-x", "10.10.10.10", "30"], ["add", f"{AID};id", "10.10.10.10", "30"],
-        ["flush", AID, "10.10.10.10"], ["-F", AID, "10.10.10.10"], ["add", AID], ["add", AID, "10.10.10.10"],
-        ["add", AID, "10.10.10.10", "30", "extra"], ["remove", AID, "10.10.10.10", "30"], ["list", "x"], [],
+        ["add", "ACT-x", "10.10.10.10", "30"],
+        ["add", f"{AID};id", "10.10.10.10", "30"],
+        ["flush", AID, "10.10.10.10"],
+        ["-F", AID, "10.10.10.10"],
+        ["add", AID],
+        ["add", AID, "10.10.10.10"],
+        ["add", AID, "10.10.10.10", "30", "extra"],
+        ["remove", AID, "10.10.10.10", "30"],
+        ["list", "x"],
+        [],
     ],
 )
 def test_wrapper_rejects_bad_arguments(tmp_path: Path, args: list[str]) -> None:
@@ -594,6 +646,7 @@ def test_wrapper_never_reports_absent_when_iptables_fails(tmp_path: Path) -> Non
 
 
 # --- expiry on the victim itself ------------------------------------------------------------------
+
 
 def test_every_rule_gets_its_own_expiry_before_it_exists(tmp_path: Path) -> None:
     victim = FakeVictim(tmp_path)
@@ -643,10 +696,17 @@ async def test_stuck_reviews_are_asked_one_per_run(tmp_path: Path) -> None:
     first = await env.activate()
     store = env.flow.executor.store
     second, _ = store.create_pending(
-        target_host_id=first.target_host_id, management_ip=str(first.management_ip), lab_ip=str(first.lab_ip),
-        block_src_ip="10.10.10.11", evidence_bundle_id=first.evidence_bundle_id, policy_id=first.policy_id,
-        approver_min_role=first.approver_min_role, duration_minutes=30, approval_ttl=timedelta(minutes=5),
-        now=env.clock.now, dry_run=False,
+        target_host_id=first.target_host_id,
+        management_ip=str(first.management_ip),
+        lab_ip=str(first.lab_ip),
+        block_src_ip="10.10.10.11",
+        evidence_bundle_id=first.evidence_bundle_id,
+        policy_id=first.policy_id,
+        approver_min_role=first.approver_min_role,
+        duration_minutes=30,
+        approval_ttl=timedelta(minutes=5),
+        now=env.clock.now,
+        dry_run=False,
     )
     for action_id, state in ((first.action_id, ActionState.ACTIVE), (second.action_id, ActionState.PENDING)):
         store.transition(action_id, state, state=ActionState.NEEDS_REVIEW, last_error="rollback failed 5 times: x")
@@ -754,17 +814,19 @@ def test_only_the_policy_engine_mints_approvals_and_ai_never_reaches_the_executo
             assert "soar.response.executor" not in source and "soar.response.policy" not in source, path
 
 
-
-
 async def test_a_later_merged_group_adds_its_count_to_the_open_request(tmp_path: Path) -> None:
     env = await lab(tmp_path, live=False)
     await env.propose()
     later = env.bundle.model_copy(deep=True, update={"bundle_id": "ev-bundle-later"})
-    later.evidence_items.append(EvidenceItem(
-        item_id="ev-bundle-later#group", type="alert_group", count_total=3,
-        data={"first_event_time": "2026-12-03T15:36:00+00:00", "last_event_time": "2026-12-03T15:36:20+00:00"},
-        provenance=Provenance(source="integration", adapter="A"),
-    ))
+    later.evidence_items.append(
+        EvidenceItem(
+            item_id="ev-bundle-later#group",
+            type="alert_group",
+            count_total=3,
+            data={"first_event_time": "2026-12-03T15:36:00+00:00", "last_event_time": "2026-12-03T15:36:20+00:00"},
+            provenance=Provenance(source="integration", adapter="A"),
+        )
+    )
     env.bundle = resign(later)
     await env.propose()
     thread = next(m for m in env.tg.messages.values() if m.buttons).text

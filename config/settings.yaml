@@ -61,6 +61,7 @@ evidence_max_items_per_type: 50
 evidence_before_seconds: 300
 evidence_after_seconds: 60
 pcap_max_bytes: 2048
+pcap_dir: /nsm/suripcap/1   # Suricata PCAP của SO free (so-pcap.<epoch>); bỏ dòng này = không có bằng chứng PCAP
 actions_db: "data/actions.db"
 analysts_path: "config/analysts.yaml"
 poll_interval_seconds: 15

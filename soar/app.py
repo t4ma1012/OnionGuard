@@ -38,7 +38,7 @@ from soar.integration.checkpoint import CheckpointStore
 from soar.integration.dedup import DedupStore
 from soar.integration.dlq import DeadLetterQueue
 from soar.integration.evidence import EvidenceBuilder
-from soar.integration.pcap import NoPcapProvider
+from soar.integration.pcap import NoPcapProvider, SuriPcapProvider
 from soar.integration.service import IntegrationService
 from soar.integration.transport import LocalFileTransport, SshSftpTransport, Transport
 from soar.integration.zeek_store import ZeekStore
@@ -244,9 +244,10 @@ class App:
             backfill_since=backfill_since,
         )
         self.queue: asyncio.Queue[EvidenceBundle] = asyncio.Queue()
+        pcap = SuriPcapProvider(transport, settings.pcap_dir) if settings.pcap_dir else NoPcapProvider()
         self.service = IntegrationService(
             self.adapter,
-            EvidenceBuilder(settings, zeek, NoPcapProvider(), hmac_key),
+            EvidenceBuilder(settings, zeek, pcap, hmac_key),
             self.audit,
             self.queue,
             db=self.checkpoints.conn,
