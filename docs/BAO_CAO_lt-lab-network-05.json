@@ -1,0 +1,12 @@
+{
+  "task_id": "lt-lab-network-05",
+  "status": "succeeded",
+  "summary": "PARTIAL/BLOCKED on human click. Network OK after NAT restart (DNS A, HTTPS to Telegram+Groq from VIC/VM5/Kali/host; VM5 allowlist intact). Verified on lab: Groq+Telegram keys, real LLM vs LLM+RAG eval (20 rows, grounding 1.0, 0 unapproved actions, injection 'flips' 2/4 only from non-deterministic action vs clean twin, no approval/IP/iptables violation), real UC02 alert->bundle+PCAP->Groq+RAG->Telegram (bundle->Telegram median 6.6s), orphan-rule detection in LIVE (rule untouched, removed by hand). NOT verified: Duyet->real containment->auto-unblock, restart with active rule, Tu choi / Da xu ly buttons: ACT-20261218-66c471fc expired unclicked, no rule applied. VM5 back to DRY-RUN, VIC 0 SOAR rules.",
+  "changed_files": ["soar/evaluation/runner.py", "soar/evaluation/cli.py", "docs/BAO_CAO_LAB_2026-12-18.md", "docs/SPEC_MATRIX.md", "docs/PROGRESS.md"],
+  "checks": ["ruff+mypy --strict soar/evaluation, 50 evaluation tests pass", "smoke_live --check-keys ok", "audit hash chain valid on VM5", "VM5 executor=DRY-RUN, no drop-in", "VIC iptables 0 SOAR rules"],
+  "blockers": [
+    "Click Duyet on a fresh proposal: tell me 'san sang'; I enable LIVE, run hydra (UC02), wait ~6-10 min, notify you; you press Duyet on the Telegram message within 15 min (AI proposes only ~50% of runs and Groq free 8000 TPM can fall back); then I verify block, restart, auto-unblock and restore DRY-RUN. Also press Tu choi / Da xu ly on a separate action if you want those buttons verified.",
+    "Baseline: analyst fills data/eval/real-20261218/baseline/worksheet.csv (own time, no AI output), then import-worksheet; ground-truth labels CSV (case_id,label,analyst,confirmed_at,basis); raters fill rating/sheet.csv (blinded) then import-scores.",
+    "Token prices for cost_per_alert (config/eval/prices.yaml) need current provider price page; UC05 bundle (~9300 tokens) exceeds Groq free 8000 TPM so it falls back to rules."
+  ]
+}
