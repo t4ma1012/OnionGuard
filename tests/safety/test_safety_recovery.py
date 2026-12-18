@@ -52,3 +52,36 @@ async def test_many_same_source_lines_never_cut_the_rule_name_ip_or_action(tmp_p
     assert render.CLIP_MARK in text and text.endswith("alert-0119 (cùng nguồn) · 🔁 25 cảnh báo giống nhau đã gộp")
     assert _units(text) <= render.MESSAGE_MAX
     assert len(tg.messages[first.message_id].buttons) == len(first.buttons)  # buttons untouched
+
+
+# --- item 3: the prompt states exactly the rule the validator enforces for MITRE basis ----------
+
+
+def test_prompt_states_the_mitre_basis_rule_the_validator_enforces() -> None:
+    from soar.ai.prompt import SYSTEM_PROMPT
+    from soar.ai.validator import REF_RE
+    from soar.common.models import MitreAttack
+
+    rule = " ".join(SYSTEM_PROMPT.split())
+    assert "ONLY when `basis` literally contains the exact `item_id` string" in rule
+    assert "available evidence item" in rule and "technique is dropped" in rule
+    for text in (rule, str(MitreAttack.model_fields["basis"].description)):
+        assert REF_RE.search(text) is not None  # the example given has the very format the validator parses
+
+
+def test_compliant_mitre_answer_is_kept_and_non_compliant_ones_are_dropped() -> None:
+    from tests.safety.test_validator import BID, good, run
+
+    ok = run(good())  # basis carries "ev-bundle-test#item0", an available item
+    assert ok.ok and ok.triage is not None and not any(w.startswith("mitre_downgraded") for w in ok.warnings)
+    assert ok.triage.attack_hypothesis.mitre_attack.technique_id == "T1110"
+    for basis, technique in (
+        ("ftp.log shows 30 failed logins", "T1110"),  # paraphrase, no item_id
+        (f"{BID}#item2", "T1110"),  # the item exists but is unavailable (no pcap)
+        (f"{BID}#item0", "brute force"),  # not a technique id
+    ):
+        o = good()
+        o["attack_hypothesis"]["mitre_attack"] = {"technique_id": technique, "basis": basis, "included": True}
+        r = run(o)
+        assert r.ok and r.triage is not None and "mitre_downgraded" in " ".join(r.warnings), basis
+        assert r.triage.attack_hypothesis.mitre_attack.included is False
