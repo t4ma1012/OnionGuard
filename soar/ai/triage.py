@@ -142,6 +142,7 @@ class TriageService:
                 "warnings": out.warnings,
                 "usage": out.usage,
                 "kb_citations": [c.get("doc_id") for c in out.citations],
+                "kb_backend": self.kb.info() if self.kb else None,  # which retrieval backend, and why (fallback)
             },
         )
         return out

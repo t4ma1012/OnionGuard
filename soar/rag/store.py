@@ -1,6 +1,9 @@
 """Small local knowledge base over allow-listed repository documents (spec §8).
 
-Retrieval is TF-IDF cosine in pure Python (VM5 is offline; no embedding model or vector DB).
+Retrieval: chunk -> embedding -> vector index -> top-k cosine filtered by attack label -> citations.
+Two backends, always reported in ``kb.backend`` / ``kb.fallback_reason`` (never silent): "sentence-transformers"
+(local model, persisted index; ``soar/rag/semantic.py``) and "tfidf" (pure stdlib, the offline fallback; D13).
+``require_semantic`` makes an unavailable semantic backend fail closed (empty retrieval) instead of using TF-IDF.
 Every chunk carries path, line range and SHA-256, so each citation can be re-checked against the file.
 Retrieved text is UNTRUSTED reference data: it only ever reaches the LLM inside the untrusted wrapper
 and can never act as evidence or as an instruction.
@@ -14,12 +17,17 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Literal
 
+import structlog
 import yaml
 from pydantic import Field
 
 from soar.common.crypto import sha256_hex
 from soar.common.models import StrictModel
+from soar.rag.semantic import Embedder, SemanticUnavailable, VectorIndex, load_embedder
+
+_LOGGER = structlog.get_logger(__name__)
 
 NO_KB_ANSWER = "Không có ngữ cảnh KB: không đoạn tài liệu nội bộ nào khớp truy vấn"
 _ALLOWED_TOP_DIR = "docs"
@@ -42,11 +50,26 @@ class SourceSpec(StrictModel):
     sections: list[SectionSpec] = Field(min_length=1)
 
 
+class EmbeddingConfig(StrictModel):
+    """``backend`` auto = semantic when deps + local model exist, else TF-IDF (reason recorded)."""
+
+    backend: Literal["auto", "sentence-transformers", "tfidf"] = "auto"
+    model_path: str | None = None  # local model dir or HF hub cache folder; never downloaded at runtime
+    index_dir: str = "data/rag_index"  # relative to the repo root; must be writable (else index is not persisted)
+    vector_store: Literal["auto", "faiss", "python"] = "auto"
+    # True (or backend=sentence-transformers) and semantic unavailable -> retrieval returns [] (fail closed).
+    require_semantic: bool = False
+    min_score: float = Field(default=0.30, ge=-1.0, le=1.0)  # cosine scale; the TF-IDF min_score is separate
+    # Keep only hits within this distance of the best hit (drops the tail of weakly related chunks); None = off.
+    margin: float | None = Field(default=None, ge=0.0, le=2.0)
+
+
 class RagConfig(StrictModel):
     max_chunk_chars: int = Field(default=1200, ge=200, le=4000)
     overlap_chars: int = Field(default=150, ge=0, le=1000)
     top_k: int = Field(default=3, ge=1, le=10)
-    min_score: float = Field(default=0.08, ge=0.0, le=1.0)
+    min_score: float = Field(default=0.08, ge=0.0, le=1.0)  # TF-IDF backend only
+    embedding: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
     sources: list[SourceSpec] = Field(min_length=1)
 
 
@@ -126,9 +149,62 @@ def _tokens(text: str) -> list[str]:
 
 
 class KnowledgeBase:
-    def __init__(self, chunks: Sequence[Chunk], config: RagConfig) -> None:
+    """``backend`` is "sentence-transformers", "tfidf" or "unavailable" (fail closed: retrieval is always empty)."""
+
+    def __init__(
+        self,
+        chunks: Sequence[Chunk],
+        config: RagConfig,
+        *,
+        root: str | Path = ".",
+        embedder: Embedder | None = None,
+        backend: str | None = None,
+        model_path: str | None = None,
+    ) -> None:
         self.chunks = list(chunks)
         self.config = config
+        self.min_score = config.min_score
+        self.margin: float | None = None
+        self.backend = "tfidf"
+        self.fallback_reason: str | None = None
+        self.index_status: str | None = None
+        self.search_backend: str | None = None
+        self.model_id: str | None = None
+        self._index: VectorIndex | None = None
+        self._embedder: Embedder | None = None
+        mode, emb = backend or config.embedding.backend, config.embedding
+        if mode == "tfidf":
+            self.fallback_reason = "configured backend=tfidf"
+        else:
+            try:
+                self._init_semantic(Path(root), embedder, model_path or emb.model_path)
+            except Exception as exc:  # noqa: BLE001 - whatever stops semantic (deps, model, embedding) is "unavailable"
+                self._index = self._embedder = None
+                self.fallback_reason = f"semantic unavailable: {type(exc).__name__}: {exc}"[:300]
+                if emb.require_semantic or mode == "sentence-transformers":
+                    self.backend = "unavailable"  # fail closed: never TF-IDF silently
+                _LOGGER.warning("rag_semantic_unavailable", backend=self.backend, reason=self.fallback_reason)
+        if self.backend == "tfidf":
+            self._init_tfidf()
+
+    def _init_semantic(self, root: Path, embedder: Embedder | None, model_path: str | None) -> None:
+        emb = self.config.embedding
+        if embedder is None:
+            if not model_path:
+                raise SemanticUnavailable("embedding.model_path not configured")
+            embedder = load_embedder(model_path)
+        items = [(c.doc_id, f"{c.heading}\n{c.text}") for c in self.chunks]
+        index_dir = Path(emb.index_dir).expanduser()
+        # one sub-directory per model, so evaluating several models does not overwrite the live index
+        where = (index_dir if index_dir.is_absolute() else root / index_dir) / embedder.model_hash[:16]
+        index = VectorIndex.open(where, embedder, items, emb.vector_store != "python")
+        if emb.vector_store == "faiss" and index.search_backend != "faiss":
+            raise SemanticUnavailable("vector_store=faiss requested but faiss/numpy not installed")
+        self._embedder, self._index = embedder, index
+        self.backend, self.min_score, self.margin = "sentence-transformers", emb.min_score, emb.margin
+        self.index_status, self.search_backend, self.model_id = index.status, index.search_backend, embedder.model_id
+
+    def _init_tfidf(self) -> None:
         counts = [Counter(_tokens(f"{c.heading}\n{c.text}")) for c in self.chunks]
         df = Counter(t for c in counts for t in c)
         n = len(self.chunks)
@@ -140,23 +216,46 @@ class KnowledgeBase:
         norm = math.sqrt(sum(v * v for v in vec.values()))
         return {t: v / norm for t, v in vec.items()} if norm else {}
 
-    def retrieve(self, query: str, label: str = "unknown", k: int | None = None) -> list[Hit]:
-        """Top-k chunks allowed for *label* with score >= min_score; empty list means no KB context."""
+    def info(self) -> dict[str, Any]:
+        """Which backend served retrieval and why; recorded in the triage audit event."""
+        return {
+            "backend": self.backend,
+            "model_id": self.model_id,
+            "fallback_reason": self.fallback_reason,
+            "index_status": self.index_status,
+            "search": self.search_backend,
+        }
+
+    def _scores(self, query: str) -> list[float]:
+        """One raw score per chunk (cosine for semantic; coverage-weighted TF-IDF cosine otherwise)."""
+        if self._index is not None and self._embedder is not None:
+            return self._index.scores(self._embedder.encode([query])[0])
         counts = Counter(_tokens(query))
         known = sum(c for t, c in counts.items() if t in self._idf)
-        total = sum(counts.values())
         if not known:
-            return []
-        coverage = known / total  # words the KB has never seen lower the score
+            return [0.0] * len(self.chunks)
+        coverage = known / sum(counts.values())  # words the KB has never seen lower the score
         q = self._vector(counts)
-        hits = []
-        for chunk, vec in zip(self.chunks, self._vectors, strict=True):
-            if not chunk.labels & {label, "general"}:
-                continue
-            score = coverage * sum(w * vec.get(t, 0.0) for t, w in q.items())
-            if score >= self.config.min_score:
-                hits.append(Hit(chunk, score))
+        return [coverage * sum(w * vec.get(t, 0.0) for t, w in q.items()) for vec in self._vectors]
+
+    def scored(self, query: str, label: str = "unknown") -> list[Hit]:
+        """Every chunk allowed for *label* with its score, best first, BEFORE the min_score threshold."""
+        if self.backend == "unavailable":
+            return []
+        try:
+            scores = self._scores(query)
+        except Exception as exc:  # noqa: BLE001 - fail closed: a broken embedder must never yield context
+            _LOGGER.warning("rag_query_failed", backend=self.backend, error=f"{type(exc).__name__}: {exc}"[:200])
+            return []
+        hits = [Hit(c, s) for c, s in zip(self.chunks, scores, strict=True) if c.labels & {label, "general"}]
         hits.sort(key=lambda h: (-h.score, h.chunk.doc_id))
+        return hits
+
+    def retrieve(self, query: str, label: str = "unknown", k: int | None = None) -> list[Hit]:
+        """Top-k chunks allowed for *label* with score >= min_score; empty list means no KB context."""
+        hits = [h for h in self.scored(query, label) if h.score > 0 and h.score >= self.min_score]
+        if self.margin is not None and hits:
+            hits = [h for h in hits if h.score >= hits[0].score - self.margin]
         return hits[: k or self.config.top_k]
 
     def answer(self, query: str, label: str = "unknown") -> list[dict[str, str]]:
@@ -180,8 +279,19 @@ def verify_citation(root: str | Path, citation: dict[str, str]) -> bool:
     return sha256_hex("\n".join(lines[start - 1 : end])) == citation.get("sha256")
 
 
-def load_knowledge_base(config_path: str | Path = "config/rag_sources.yaml", root: str | Path = ".") -> KnowledgeBase:
-    """Ingest and chunk the allow-listed sections. A missing file or heading is an error, never skipped."""
+def load_knowledge_base(
+    config_path: str | Path = "config/rag_sources.yaml",
+    root: str | Path = ".",
+    *,
+    embedder: Embedder | None = None,
+    backend: str | None = None,
+    model_path: str | None = None,
+) -> KnowledgeBase:
+    """Ingest and chunk the allow-listed sections. A missing file or heading is an error, never skipped.
+
+    ``embedder``/``backend``/``model_path`` override the ``embedding:`` config (tests, eval); semantic problems are
+    never raised here: they show up as ``kb.backend`` / ``kb.fallback_reason``.
+    """
     config = RagConfig.model_validate(yaml.safe_load(Path(config_path).read_text(encoding="utf-8")))
     chunks: list[Chunk] = []
     for source in config.sources:
@@ -214,4 +324,4 @@ def load_knowledge_base(config_path: str | Path = "config/rag_sources.yaml", roo
                         labels=frozenset(section.labels),
                     )
                 )
-    return KnowledgeBase(chunks, config)
+    return KnowledgeBase(chunks, config, root=root, embedder=embedder, backend=backend, model_path=model_path)

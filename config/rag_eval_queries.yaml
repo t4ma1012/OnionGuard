@@ -1,5 +1,7 @@
 # Truy vấn mẫu cho Precision@K / Recall@K. Nhãn "đoạn đúng" do người viết code gán theo tiêu đề mục,
 # CHƯA được analyst xác nhận. relevant: [] nghĩa là KB không có tài liệu, kết quả đúng là rỗng.
+# group: keyword = trùng từ khoá với KB; paraphrase = cùng ý nhưng diễn đạt khác (điểm yếu của TF-IDF).
+# Các truy vấn paraphrase và ngoài phạm vi thêm ở Phase 4b cũng do người viết code gán nhãn.
 queries:
   - {query: "FTP ET SCAN Potential FTP Brute-Force attempt response reply_code 530", label: brute-force-ftp, relevant: ["KB-FTP-BRUTE ", "Quyết định"]}
   - {query: "brute-force FTP reply_code 530 nhiều phiên cùng cổng VIC", label: brute-force-ftp, relevant: ["KB-FTP-BRUTE "]}
@@ -12,3 +14,14 @@ queries:
   - {query: "rollback restart reconciler rule SOAR needs_review", label: brute-force-ftp, relevant: ["10.3b. "]}
   - {query: "kubernetes ransomware blockchain quantum", label: unknown, relevant: []}
   - {query: "công thức nấu phở bò Nam Định", label: unknown, relevant: []}
+  - {query: "kẻ tấn công thử đoán mật khẩu tài khoản FTP liên tục", label: brute-force-ftp, relevant: ["KB-FTP-BRUTE "], group: paraphrase}
+  - {query: "một máy thăm dò xem máy chủ đang mở những dịch vụ nào", label: recon, relevant: ["KB-RECON "], group: paraphrase}
+  - {query: "chèn câu lệnh cơ sở dữ liệu độc hại vào tham số của trang web", label: sqli, relevant: ["KB-SQLI "], group: paraphrase}
+  - {query: "một nguồn làm ngập máy chủ bằng rất nhiều kết nối nửa mở khiến dịch vụ quá tải", label: dos, relevant: ["KB-DOS "], group: paraphrase}
+  - {query: "máy trong mạng gửi lượng lớn dữ liệu ra ngoài qua giao thức không mã hoá", label: exfil, relevant: ["KB-EXFIL "], group: paraphrase}
+  - {query: "máy bị nhiễm gọi về máy chủ điều khiển đều đặn theo chu kỳ", label: c2, relevant: ["KB-C2 "], group: paraphrase}
+  - {query: "người dùng tải lên và tải xuống tệp qua dịch vụ truyền tệp bất thường", label: ftp-abuse, relevant: ["KB-FTP-ABUSE "], group: paraphrase}
+  - {query: "attacker repeatedly guesses login credentials on the file transfer server", label: brute-force-ftp, relevant: ["KB-FTP-BRUTE "], group: paraphrase}
+  - {query: "hướng dẫn cài driver card đồ hoạ NVIDIA trên Windows", label: unknown, relevant: []}
+  - {query: "lịch tiêm vắc xin cho trẻ nhỏ", label: unknown, relevant: []}
+  - {query: "how to bake sourdough bread", label: unknown, relevant: []}

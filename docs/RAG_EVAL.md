@@ -1,30 +1,74 @@
-# Đánh giá retrieval (Phase 4) — số đo thật
+# Đánh giá retrieval (Phase 4) — số đo thật: TF-IDF so với embedding cục bộ
 
-Sinh bằng `python -m soar.rag.eval` trên `config/rag_eval_queries.yaml` (11 truy vấn; nhãn đúng do người viết code gán, chưa được analyst xác nhận; ngưỡng `min_score` chọn trên chính bộ này nên số đẹp hơn thực tế).
+Bảng dưới (giữa hai dấu `GENERATED`) do lệnh sau sinh ra, **không sửa tay con số nào**:
 
-| Chỉ số | Giá trị |
-|---|---|
-| Precision@3 (trung bình, truy vấn có đáp án) | 0.96 |
-| Recall@3 (theo mục) | 0.94 |
-| Tỷ lệ truy hồi thất bại | 0.00 |
-| Trích dẫn truy được về đúng dòng nguồn | 1.00 |
-| Truy vấn ngoài phạm vi trả rỗng | 2/2 |
+```bash
+HF_HUB_OFFLINE=1 .venv-rag/bin/python -m soar.rag.eval \
+  --semantic ~/.cache/huggingface/hub/models--sentence-transformers--paraphrase-multilingual-MiniLM-L12-v2 \
+  --semantic ~/.cache/huggingface/hub/models--sentence-transformers--all-MiniLM-L6-v2@0.40 \
+  --write docs/RAG_EVAL.md
+```
 
-| Truy vấn | Mong đợi | Trả về (điểm) |
-|---|---|---|
-| FTP ET SCAN Potential FTP Brute-Force attempt response reply_code 530 | KB-FTP-BRUTE , Quyết định | KB-FTP-BRUTE — Dò mật khẩu FTP (0.36) |
-| brute-force FTP reply_code 530 nhiều phiên cùng cổng VIC | KB-FTP-BRUTE  | KB-FTP-BRUTE — Dò mật khẩu FTP (0.59) |
-| dos flood conn.log S0 một nguồn không gọi DDoS | KB-DOS  | KB-DOS — Flood một nguồn (0.36) |
-| port scan recon T1046 một nguồn nhiều cổng | KB-RECON  | KB-RECON — Dò quét cổng (0.34) |
-| SQL injection http.log payload OWASP A03 | KB-SQLI  | KB-SQLI — SQL Injection (0.59) |
-| HTTP POST exfiltration T1048 giải mã PCAP | KB-EXFIL  | KB-EXFIL — Nghi ngờ rò dữ liệu (0.46) |
-| C2 beacon files.log hash T1071 | KB-C2  | KB-C2 — Nghi ngờ C2 (beacon) (0.51) |
-| FTP truyền file RETR STOR files.log | KB-FTP-ABUSE  | KB-FTP-ABUSE — Truyền file FTP (0.49) |
-| rollback restart reconciler rule SOAR needs_review | 10.3b.  | 10.3b. Rollback & Audit bền vữ (0.23); 10.3b. Rollback & Audit bền vữ (0.22); Quyết định (DECISIONS) (0.12) |
-| kubernetes ransomware blockchain quantum | (rỗng) | (rỗng) |
-| công thức nấu phở bò Nam Định | (rỗng) | (rỗng) |
+Trung thực về phép đo (đọc trước khi dùng số):
+- **22 truy vấn**: 9 `keyword` (trùng từ khoá với KB), 8 `paraphrase` (cùng ý, khác từ — kể cả tiếng Anh và tiếng Việt),
+  5 ngoài phạm vi (kết quả đúng là rỗng). Nhãn "đoạn đúng" do **người viết code gán**, chưa được analyst xác nhận.
+- Mẫu nhỏ (17 truy vấn có đáp án): chênh 0.05 giữa hai cột là nhiễu, không phải kết luận.
+- **Ngưỡng bị chỉnh trên chính bộ này** (`min_score`, `margin` của semantic; `min_score` của TF-IDF), nên số đẹp hơn thực tế.
+  Ngưỡng 0.30/margin 0.15 của model đa ngữ chọn từ một lần quét ngưỡng trên bộ này; model `all-MiniLM-L6-v2` dùng ngưỡng 0.40
+  (tốt nhất của nó trong lần quét đó). Hai dòng cuối bảng tóm tắt cho thấy khoảng cách giữa điểm thấp nhất của đoạn đúng và
+  điểm cao nhất của truy vấn ngoài phạm vi: nếu âm hoặc ~0 thì **không có ngưỡng nào tách được** hai loại, ngưỡng chỉ là may rủi.
+- 5 truy vấn ngoài phạm vi chỉ là mẫu, không chứng minh model từ chối được mọi câu lạ.
+- Mỗi truy vấn lọc theo nhãn như chạy thật (`general` luôn được phép), nên các đoạn spec `general` luôn là ứng viên.
+- Citation correctness của câu trả lời LLM **chưa đo** (cần LLM thật); "trích dẫn truy được" chỉ kiểm path + dòng + sha256.
+- Chạy trên máy dev (Python 3.10, CPU, FAISS `IndexFlatIP`); chưa chạy trên VM5.
 
+<!-- BEGIN GENERATED (python -m soar.rag.eval) -->
 
-Kết quả âm: cả hai truy vấn ngoài phạm vi (tiếng Anh và tiếng Việt) nay trả rỗng. Citation correctness của câu trả lời LLM **chưa đo** (cần LLM thật).
+| Chỉ số | tfidf | semantic:models--sentence-transformers--paraphrase-multilingual-MiniLM-L12-v2 | semantic:models--sentence-transformers--all-MiniLM-L6-v2 |
+|---|---|---|---|
+| Precision@3 (trung bình, truy vấn có đáp án) | 0.79 | 0.78 | 0.63 |
+| Recall@3 (theo mục) | 0.85 | 0.88 | 0.79 |
+| Tỷ lệ truy hồi thất bại | 0.12 | 0.12 | 0.18 |
+| Trích dẫn truy được về đúng dòng nguồn | 1.00 | 1.00 | 1.00 |
+| Truy vấn ngoài phạm vi trả rỗng | 5/5 | 5/5 | 3/5 |
+| — nhóm `keyword` (n=9): Precision@3 / Recall@3 | 0.96 / 0.94 | 0.96 / 1.00 | 1.00 / 0.94 |
+| — nhóm `paraphrase` (n=8): Precision@3 / Recall@3 | 0.60 / 0.75 | 0.58 / 0.75 | 0.21 / 0.62 |
+| Điểm thấp nhất của đoạn đúng đầu bảng (truy vấn có đáp án) | 0.00 | 0.27 | 0.27 |
+| Điểm cao nhất của truy vấn ngoài phạm vi (trước ngưỡng) | 0.07 | 0.28 | 0.63 |
 
-2026-12-04: bỏ các mục UC01–UC07 của file đặc tả (có ghi sẵn `label=`/đề xuất hành động) khỏi kho này sau khi phát hiện rò rỉ đáp án (xem `docs/BAO_CAO_VM5_THAT.md` Đợt 8, D43); thay bằng `docs/kb/attack_indicators.md` (chỉ dấu hiệu, cách kiểm tra, mã MITRE), được `soar/rag/store.py` quét tự động để không lặp lại.
+| Truy vấn | Nhóm | Mong đợi | tfidf | semantic:models--sentence-transformers--paraphrase-multilingual-MiniLM-L12-v2 | semantic:models--sentence-transformers--all-MiniLM-L6-v2 |
+|---|---|---|---|---|---|
+| FTP ET SCAN Potential FTP Brute-Force attempt response reply_code 530 | keyword | KB-FTP-BRUTE , Quyết định | KB-FTP-BRUTE — Dò mật khẩu FTP (0.36) | KB-FTP-BRUTE — Dò mật khẩu FTP (0.50); 15.2. Giới hạn cốt lõi (nêu th (0.41); Quyết định (DECISIONS) (0.38) | KB-FTP-BRUTE — Dò mật khẩu FTP (0.53) |
+| brute-force FTP reply_code 530 nhiều phiên cùng cổng VIC | keyword | KB-FTP-BRUTE  | KB-FTP-BRUTE — Dò mật khẩu FTP (0.60) | KB-FTP-BRUTE — Dò mật khẩu FTP (0.63) | KB-FTP-BRUTE — Dò mật khẩu FTP (0.74) |
+| dos flood conn.log S0 một nguồn không gọi DDoS | keyword | KB-DOS  | KB-DOS — Flood một nguồn (0.36) | KB-DOS — Flood một nguồn (0.56) | KB-DOS — Flood một nguồn (0.73) |
+| port scan recon T1046 một nguồn nhiều cổng | keyword | KB-RECON  | KB-RECON — Dò quét cổng (0.35) | KB-RECON — Dò quét cổng (0.47) | KB-RECON — Dò quét cổng (0.45) |
+| SQL injection http.log payload OWASP A03 | keyword | KB-SQLI  | KB-SQLI — SQL Injection (0.59) | KB-SQLI — SQL Injection (0.69) | KB-SQLI — SQL Injection (0.60) |
+| HTTP POST exfiltration T1048 giải mã PCAP | keyword | KB-EXFIL  | KB-EXFIL — Nghi ngờ rò dữ liệu (0.46) | KB-EXFIL — Nghi ngờ rò dữ liệu (0.72) | KB-EXFIL — Nghi ngờ rò dữ liệu (0.69) |
+| C2 beacon files.log hash T1071 | keyword | KB-C2  | KB-C2 — Nghi ngờ C2 (beacon) (0.52) | KB-C2 — Nghi ngờ C2 (beacon) (0.61) | KB-C2 — Nghi ngờ C2 (beacon) (0.61) |
+| FTP truyền file RETR STOR files.log | keyword | KB-FTP-ABUSE  | KB-FTP-ABUSE — Truyền file FTP (0.50) | KB-FTP-ABUSE — Truyền file FTP (0.66) | KB-FTP-ABUSE — Truyền file FTP (0.48) |
+| rollback restart reconciler rule SOAR needs_review | keyword | 10.3b.  | 10.3b. Rollback & Audit bền vữ (0.24); 10.3b. Rollback & Audit bền vữ (0.21); Quyết định (DECISIONS) (0.11) | 10.3b. Rollback & Audit bền vữ (0.62); 10.3b. Rollback & Audit bền vữ (0.55) | 10.3b. Rollback & Audit bền vữ (0.56); 10.3b. Rollback & Audit bền vữ (0.55) |
+| kubernetes ransomware blockchain quantum | ngoài phạm vi | (rỗng) | (rỗng; điểm cao nhất 0.00) | (rỗng; điểm cao nhất 0.28) | (rỗng; điểm cao nhất 0.17) |
+| công thức nấu phở bò Nam Định | ngoài phạm vi | (rỗng) | (rỗng; điểm cao nhất 0.07) | (rỗng; điểm cao nhất 0.15) | 15.2. Giới hạn cốt lõi (nêu th (0.63); 8.3. RAG giúp gì / không giúp  (0.63); 4.10. AI Hallucination & Evide (0.58) |
+| kẻ tấn công thử đoán mật khẩu tài khoản FTP liên tục | paraphrase | KB-FTP-BRUTE  | KB-FTP-BRUTE — Dò mật khẩu FTP (0.31); Quyết định (DECISIONS) (0.09); Quyết định (DECISIONS) (0.08) | KB-FTP-BRUTE — Dò mật khẩu FTP (0.57) | 15.2. Giới hạn cốt lõi (nêu th (0.63); Quyết định (DECISIONS) (0.59); KB-FTP-BRUTE — Dò mật khẩu FTP (0.58) |
+| một máy thăm dò xem máy chủ đang mở những dịch vụ nào | paraphrase | KB-RECON  | (rỗng; điểm cao nhất 0.07) | KB-RECON — Dò quét cổng (0.37) | 15.2. Giới hạn cốt lõi (nêu th (0.56); KB-RECON — Dò quét cổng (0.47); 8.3. RAG giúp gì / không giúp  (0.43) |
+| chèn câu lệnh cơ sở dữ liệu độc hại vào tham số của trang web | paraphrase | KB-SQLI  | KB-SQLI — SQL Injection (0.15) | KB-SQLI — SQL Injection (0.44); 8.3. RAG giúp gì / không giúp  (0.38); 15.2. Giới hạn cốt lõi (nêu th (0.37) | 15.2. Giới hạn cốt lõi (nêu th (0.63); 8.3. RAG giúp gì / không giúp  (0.57); KB-SQLI — SQL Injection (0.51) |
+| một nguồn làm ngập máy chủ bằng rất nhiều kết nối nửa mở khiến dịch vụ quá tải | paraphrase | KB-DOS  | KB-DOS — Flood một nguồn (0.22) | 10.1b. Điểm thực thi phản ứng  (0.40); 10.1b. Điểm thực thi phản ứng  (0.37); 10.1b. Điểm thực thi phản ứng  (0.34) | 15.2. Giới hạn cốt lõi (nêu th (0.53); 8.3. RAG giúp gì / không giúp  (0.47); KB-DOS — Flood một nguồn (0.43) |
+| máy trong mạng gửi lượng lớn dữ liệu ra ngoài qua giao thức không mã hoá | paraphrase | KB-EXFIL  | KB-EXFIL — Nghi ngờ rò dữ liệu (0.41); 15.2. Giới hạn cốt lõi (nêu th (0.12) | KB-EXFIL — Nghi ngờ rò dữ liệu (0.55) | 15.2. Giới hạn cốt lõi (nêu th (0.61); 8.3. RAG giúp gì / không giúp  (0.59); 4.10. AI Hallucination & Evide (0.51) |
+| máy bị nhiễm gọi về máy chủ điều khiển đều đặn theo chu kỳ | paraphrase | KB-C2  | KB-C2 — Nghi ngờ C2 (beacon) (0.13) | 15.2. Giới hạn cốt lõi (nêu th (0.30) | 15.2. Giới hạn cốt lõi (nêu th (0.55); 4.10. AI Hallucination & Evide (0.54); 8.3. RAG giúp gì / không giúp  (0.52) |
+| người dùng tải lên và tải xuống tệp qua dịch vụ truyền tệp bất thường | paraphrase | KB-FTP-ABUSE  | KB-FTP-ABUSE — Truyền file FTP (0.21) | KB-FTP-ABUSE — Truyền file FTP (0.40) | KB-FTP-ABUSE — Truyền file FTP (0.56); 15.2. Giới hạn cốt lõi (nêu th (0.47); 8.3. RAG giúp gì / không giúp  (0.43) |
+| attacker repeatedly guesses login credentials on the file transfer server | paraphrase | KB-FTP-BRUTE  | (rỗng; điểm cao nhất 0.03) | Quyết định (DECISIONS) (0.49); KB-FTP-BRUTE — Dò mật khẩu FTP (0.39); 8.3. RAG giúp gì / không giúp  (0.36) | (rỗng; điểm cao nhất 0.27) |
+| hướng dẫn cài driver card đồ hoạ NVIDIA trên Windows | ngoài phạm vi | (rỗng) | (rỗng; điểm cao nhất 0.05) | (rỗng; điểm cao nhất 0.01) | (rỗng; điểm cao nhất 0.35) |
+| lịch tiêm vắc xin cho trẻ nhỏ | ngoài phạm vi | (rỗng) | (rỗng; điểm cao nhất 0.05) | (rỗng; điểm cao nhất 0.13) | 15.2. Giới hạn cốt lõi (nêu th (0.46) |
+| how to bake sourdough bread | ngoài phạm vi | (rỗng) | (rỗng; điểm cao nhất 0.00) | (rỗng; điểm cao nhất 0.02) | (rỗng; điểm cao nhất 0.14) |
+
+- **tfidf**: backend=tfidf, fallback_reason=configured backend=tfidf, min_score=0.08
+- **semantic:models--sentence-transformers--paraphrase-multilingual-MiniLM-L12-v2**: model=sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2@e8f8c211226b894fcb81acc59f3b34ba3efd5f42, backend=sentence-transformers, model_id=sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2@e8f8c211226b894fcb81acc59f3b34ba3efd5f42, index_status=loaded, search=faiss, min_score=0.3
+- **semantic:models--sentence-transformers--all-MiniLM-L6-v2**: model=sentence-transformers/all-MiniLM-L6-v2@1110a243fdf4706b3f48f1d95db1a4f5529b4d41, backend=sentence-transformers, model_id=sentence-transformers/all-MiniLM-L6-v2@1110a243fdf4706b3f48f1d95db1a4f5529b4d41, index_status=built, search=faiss, min_score=0.4
+
+<!-- END GENERATED -->
+
+Lịch sử: 2026-12-04 bỏ các mục UC01–UC07 của file đặc tả (có ghi sẵn `label=`/đề xuất hành động) khỏi kho này sau khi
+phát hiện rò rỉ đáp án (xem `docs/BAO_CAO_VM5_THAT.md` Đợt 8, D43); thay bằng `docs/kb/attack_indicators.md`
+(chỉ dấu hiệu, cách kiểm tra, mã MITRE), được `soar/rag/store.py` quét tự động (`_LEAK_RE`) để không lặp lại.
+Bảng TF-IDF 11 truy vấn trước Phase 4b: Precision@3 0.96, Recall@3 0.94, thất bại 0.00, ngoài phạm vi 2/2 (bộ truy vấn khi đó chỉ có
+keyword; số cũ giữ để so, không còn sinh lại được vì bộ truy vấn đã đổi).

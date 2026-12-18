@@ -1,0 +1,11 @@
+# Optional deps for semantic RAG (docs/RAG_SEMANTIC.md). The core app runs without them (TF-IDF fallback).
+# Install CPU-only torch FIRST, otherwise pip pulls the multi-GB CUDA build:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+#   pip install -r requirements-rag.txt
+# Offline VM5 (no Internet): build wheels on a connected machine of the same OS/Python (3.10), copy them over:
+#   pip download -r requirements-rag.txt -d wheels/ --index-url https://download.pytorch.org/whl/cpu \
+#       --extra-index-url https://pypi.org/simple     # then on VM5: pip install --no-index --find-links wheels/ -r requirements-rag.txt
+# Tested set (Python 3.10, Linux x86_64): torch 2.14.1+cpu, sentence-transformers 6.3.0, faiss-cpu 1.16.1, numpy 2.2.6
+sentence-transformers>=3
+faiss-cpu>=1.8
+numpy

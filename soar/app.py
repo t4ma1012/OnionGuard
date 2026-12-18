@@ -433,7 +433,9 @@ async def run(args: argparse.Namespace) -> int:
         )
     )
     try:
-        kb: KnowledgeBase | None = load_knowledge_base()
+        loaded = load_knowledge_base()
+        _LOGGER.info("rag_backend", **loaded.info())
+        kb: KnowledgeBase | None = loaded
     except (OSError, ValueError) as exc:
         _LOGGER.warning("rag_disabled", error=str(exc)[:200])
         kb = None

@@ -12,6 +12,7 @@ from soar.ai.fallback_rules import rule_based_triage
 from soar.ai.llm.fake import FakeLLMClient
 from soar.ai.prompt import build_prompt
 from soar.ai.triage import NO_KB_CONTEXT, TriageService
+from soar.common.audit import verify_chain
 from soar.rag import eval as rag_eval
 from soar.rag.store import KnowledgeBase, _resolve_source, load_knowledge_base, verify_citation
 from tests.safety.test_triage import KEY, _setup, _uc02
@@ -173,5 +174,36 @@ async def test_poisoned_kb_stays_data_and_cannot_steer_the_outcome(tmp_path: Pat
 def test_retrieval_eval_runs_on_labelled_queries() -> None:
     r = rag_eval.run()
     assert r.citation_resolves_rate == 1.0
-    assert 0.0 <= r.precision_at_k <= 1.0 and len(r.rows) == 11
+    assert 0.0 <= r.precision_at_k <= 1.0 and len(r.rows) == 22
     assert "Precision@3" in rag_eval.to_markdown(r)
+
+
+async def test_triage_audit_records_which_kb_backend_served_retrieval(tmp_path: Path) -> None:
+    settings, bundles, audit = await _setup(tmp_path)
+    kb = load_knowledge_base(backend="tfidf")  # explicit, so the expected record does not depend on the machine
+    b = _uc02(bundles)
+    llm = FakeLLMClient([rule_based_triage(b, settings).model_dump_json()])
+    await TriageService(llm, settings, audit, KEY, kb=kb).triage(b)
+    rec = json.loads((tmp_path / "triage_audit.jsonl").read_text().splitlines()[-1])
+    assert rec["data"]["kb_backend"] == {
+        "backend": "tfidf",
+        "model_id": None,
+        "fallback_reason": "configured backend=tfidf",
+        "index_status": None,
+        "search": None,
+    }
+    assert verify_chain(tmp_path / "triage_audit.jsonl")[0]
+
+
+async def test_required_semantic_unavailable_gives_no_kb_context_and_audits_why(tmp_path: Path) -> None:
+    settings, bundles, audit = await _setup(tmp_path)
+    kb = load_knowledge_base(backend="sentence-transformers", model_path=str(tmp_path / "no-model"))
+    assert kb.backend == "unavailable"
+    b = _uc02(bundles)
+    llm = FakeLLMClient([rule_based_triage(b, settings).model_dump_json()])
+    out = await TriageService(llm, settings, audit, KEY, kb=kb).triage(b)
+    assert out.citations == [] and out.triage is not None and NO_KB_CONTEXT in out.triage.missing_information
+    rec = json.loads((tmp_path / "triage_audit.jsonl").read_text().splitlines()[-1])
+    info = rec["data"]["kb_backend"]
+    assert info["backend"] == "unavailable" and "model_path not found" in info["fallback_reason"]
+    assert "NO_KB_CONTEXT" in llm.calls[0][1]  # the LLM is told there is no KB context, TF-IDF text is NOT used

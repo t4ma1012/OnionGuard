@@ -12,3 +12,4 @@ data/
 *.ckpt
 wheels/
 .venv310/
+.venv-rag/

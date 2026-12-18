@@ -6,7 +6,18 @@ max_chunk_chars: 1200
 overlap_chars: 150
 top_k: 3
 # shortcut: ngưỡng chọn trên chính bộ truy vấn mẫu nhỏ, chỉnh lại khi KB hoặc bộ truy vấn lớn hơn.
-min_score: 0.08
+min_score: 0.08   # chỉ cho backend tfidf; backend ngữ nghĩa dùng embedding.min_score (thang cosine khác)
+# Backend truy hồi (docs/RAG_SEMANTIC.md). auto = ngữ nghĩa nếu có sentence-transformers + model cục bộ,
+# nếu không thì TF-IDF thuần stdlib và kb.fallback_reason ghi rõ lý do. Không bao giờ tải model lúc chạy.
+embedding:
+  backend: auto                    # auto | sentence-transformers | tfidf
+  model_path: ~/.cache/huggingface/hub/models--sentence-transformers--paraphrase-multilingual-MiniLM-L12-v2
+  index_dir: data/rag_index        # chỉ mục lưu bền (manifest + vectors); phải ghi được, nếu không chỉ giữ trong RAM
+  vector_store: auto               # auto = FAISS nếu cài, không thì python thuần | faiss | python
+  require_semantic: false          # true: thiếu ngữ nghĩa -> KB trả rỗng ("Không có ngữ cảnh KB"), KHÔNG dùng TF-IDF
+  # shortcut: ngưỡng + margin chọn trên chính bộ truy vấn mẫu (docs/RAG_EVAL.md); chọn lại khi đổi model/KB.
+  min_score: 0.30
+  margin: 0.15
 sources:
   - path: docs/kb/attack_indicators.md
     sections:
