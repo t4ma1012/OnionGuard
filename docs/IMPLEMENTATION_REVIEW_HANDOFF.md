@@ -59,3 +59,19 @@ RAG ngữ nghĩa được chạy thật trên máy dev với model cục bộ. C
 ## Còn PENDING (không làm trong đợt này, theo yêu cầu)
 
 Chạy lab và quay usecase. Bật LIVE. Các việc trên lab: `soar_contain.sh list` thật trên VIC, rule mồ côi làm tay, senior bấm "Đã xử lý", xem tin Telegram dài, đếm `provider_rejected` và `mitre_downgraded` trên Groq. Cài RAG offline lên VM5 (`docs/RAG_SEMANTIC.md` §5). Cho đánh giá Phase 7: bundle thật, nhãn analyst, phiên baseline thủ công, ≥ 2 người chấm che nhánh, chạy LLM thật, giá token (`config/eval/prices.yaml` đang null). Mọi con số chất lượng ở §14.2 vẫn là PENDING.
+
+## Kết quả xử lý 9 điểm (vòng cuối 2026-12-18, coordinator Opus 5.5, không thêm worker)
+
+| # | Kết quả | Bằng chứng |
+|---|---|---|
+| 1 | Đã đọc code, đúng: `expires_at` đặt khi vào `executing`; thiếu thì gỡ ngay (hướng an toàn) | `soar/response/executor.py:184`, `reconciler.py` `_ended_with_rule` |
+| 2 | Đã đọc code, đúng: `move()` là compare-and-set theo state cũ, không đường nào `add` | `executor.py` `move` → `store.transition(action_id, old, ...)` |
+| 3 | Chấp nhận: `CREATE TABLE IF NOT EXISTS` idempotent; xử lý lại sau crash là vô hại | `workflow.process_resolutions`, `resolve_review` trả "không còn ở needs_review" |
+| 4 | Đã đọc code, đúng: `failed_generation` bị che khóa (khóa luôn khác rỗng), `redact_text`, cắt 4096 rồi `wrap_untrusted` kèm nonce, các token phân cách bị thoát | `openai_compat._error`, `prompt.build_repair_prompt`, `sanitize.wrap_untrusted` |
+| 5 | Theo quyết định người dùng: VM5 giữ TF-IDF, không đụng VM5; ngữ nghĩa chỉ có sẵn cục bộ | CAU_HOI 36 đã chốt; `docs/RAG_EVAL.md`, `SPEC_MATRIX.md` |
+| 6 | Chấp nhận, đã ghi giới hạn (biến offline toàn tiến trình là chủ ý; model không ký) | `docs/RAG_SEMANTIC.md` §6 |
+| 7 | **Đã sửa**: bảng ẩn nhánh không còn cột trích dẫn KB; `citation_supports_claim` chấm ở `rating/citations.csv` riêng (ghi rõ là không ẩn được). `import-scores` nhận cả hai bảng, không coi là trùng | `soar/evaluation/{sheets,rubric,cli}.py`, `test_citation_criterion_is_on_its_own_sheet`, `docs/eval/RUBRIC.md` |
+| 8 | **Đã sinh lại** `docs/RAG_EVAL.md` bằng `.venv-rag` (TF-IDF P@3 0.80 / R@3 0.85; đa ngữ 0.78 / 0.88); kết luận không đổi | lệnh ở đầu `docs/RAG_EVAL.md` |
+| 9 | **Đã làm** xoay vòng audit có chuỗi hash liên tục (D49) | `soar/common/audit.py` `rotate_if_large`/`segments`, `tests/unit/test_audit_rotation.py` (7 test), `tests/safety/test_cleanup.py::test_restart_rotates_a_large_audit_and_keeps_one_chain` |
+
+Thêm theo spec §14.2: `python -m soar.evaluation ops --audit <audit.jsonl>` tính độ trễ alert→Telegram (từ `event_time` và từ `bundle_built`), tỷ lệ analyst duyệt, số lần thực thi không qua duyệt (phải = 0) và độ hợp lệ của chuỗi audit. Service ghi thêm sự kiện `telegram_delivered` (lần gửi đầu, không ghi các tin trả lời nút); `bundle_built` có thêm `event_time`. Test: `tests/unit/test_evaluation_ops.py`. Số thật vẫn PENDING, cần audit từ lab.

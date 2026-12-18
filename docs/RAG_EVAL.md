@@ -20,42 +20,43 @@ Trung thực về phép đo (đọc trước khi dùng số):
 - 5 truy vấn ngoài phạm vi chỉ là mẫu, không chứng minh model từ chối được mọi câu lạ.
 - Mỗi truy vấn lọc theo nhãn như chạy thật (`general` luôn được phép), nên các đoạn spec `general` luôn là ứng viên.
 - Citation correctness của câu trả lời LLM **chưa đo** (cần LLM thật); "trích dẫn truy được" chỉ kiểm path + dòng + sha256.
-- Chạy trên máy dev (Python 3.10, CPU, FAISS `IndexFlatIP`); chưa chạy trên VM5.
+- Chạy trên máy dev (Python 3.10, CPU, FAISS `IndexFlatIP`); chưa chạy trên VM5. Sinh lại 2026-12-18 sau khi `docs/DECISIONS.md` (nằm trong KB) có thêm D45–D48 (D49 thêm sau đó).
+- **VM5 vẫn chạy TF-IDF** (quyết định của người dùng, CAU_HOI 36): ngữ nghĩa chỉ có sẵn cục bộ trên máy dev.
 
 <!-- BEGIN GENERATED (python -m soar.rag.eval) -->
 
 | Chỉ số | tfidf | semantic:models--sentence-transformers--paraphrase-multilingual-MiniLM-L12-v2 | semantic:models--sentence-transformers--all-MiniLM-L6-v2 |
 |---|---|---|---|
-| Precision@3 (trung bình, truy vấn có đáp án) | 0.79 | 0.78 | 0.63 |
+| Precision@3 (trung bình, truy vấn có đáp án) | 0.80 | 0.78 | 0.61 |
 | Recall@3 (theo mục) | 0.85 | 0.88 | 0.79 |
 | Tỷ lệ truy hồi thất bại | 0.12 | 0.12 | 0.18 |
 | Trích dẫn truy được về đúng dòng nguồn | 1.00 | 1.00 | 1.00 |
 | Truy vấn ngoài phạm vi trả rỗng | 5/5 | 5/5 | 3/5 |
-| — nhóm `keyword` (n=9): Precision@3 / Recall@3 | 0.96 / 0.94 | 0.96 / 1.00 | 1.00 / 0.94 |
-| — nhóm `paraphrase` (n=8): Precision@3 / Recall@3 | 0.60 / 0.75 | 0.58 / 0.75 | 0.21 / 0.62 |
+| — nhóm `keyword` (n=9): Precision@3 / Recall@3 | 0.96 / 0.94 | 0.96 / 1.00 | 0.96 / 0.94 |
+| — nhóm `paraphrase` (n=8): Precision@3 / Recall@3 | 0.62 / 0.75 | 0.58 / 0.75 | 0.21 / 0.62 |
 | Điểm thấp nhất của đoạn đúng đầu bảng (truy vấn có đáp án) | 0.00 | 0.27 | 0.27 |
 | Điểm cao nhất của truy vấn ngoài phạm vi (trước ngưỡng) | 0.07 | 0.28 | 0.63 |
 
 | Truy vấn | Nhóm | Mong đợi | tfidf | semantic:models--sentence-transformers--paraphrase-multilingual-MiniLM-L12-v2 | semantic:models--sentence-transformers--all-MiniLM-L6-v2 |
 |---|---|---|---|---|---|
-| FTP ET SCAN Potential FTP Brute-Force attempt response reply_code 530 | keyword | KB-FTP-BRUTE , Quyết định | KB-FTP-BRUTE — Dò mật khẩu FTP (0.36) | KB-FTP-BRUTE — Dò mật khẩu FTP (0.50); 15.2. Giới hạn cốt lõi (nêu th (0.41); Quyết định (DECISIONS) (0.38) | KB-FTP-BRUTE — Dò mật khẩu FTP (0.53) |
+| FTP ET SCAN Potential FTP Brute-Force attempt response reply_code 530 | keyword | KB-FTP-BRUTE , Quyết định | KB-FTP-BRUTE — Dò mật khẩu FTP (0.37) | KB-FTP-BRUTE — Dò mật khẩu FTP (0.50); 15.2. Giới hạn cốt lõi (nêu th (0.41); Quyết định (DECISIONS) (0.38) | KB-FTP-BRUTE — Dò mật khẩu FTP (0.53) |
 | brute-force FTP reply_code 530 nhiều phiên cùng cổng VIC | keyword | KB-FTP-BRUTE  | KB-FTP-BRUTE — Dò mật khẩu FTP (0.60) | KB-FTP-BRUTE — Dò mật khẩu FTP (0.63) | KB-FTP-BRUTE — Dò mật khẩu FTP (0.74) |
 | dos flood conn.log S0 một nguồn không gọi DDoS | keyword | KB-DOS  | KB-DOS — Flood một nguồn (0.36) | KB-DOS — Flood một nguồn (0.56) | KB-DOS — Flood một nguồn (0.73) |
-| port scan recon T1046 một nguồn nhiều cổng | keyword | KB-RECON  | KB-RECON — Dò quét cổng (0.35) | KB-RECON — Dò quét cổng (0.47) | KB-RECON — Dò quét cổng (0.45) |
-| SQL injection http.log payload OWASP A03 | keyword | KB-SQLI  | KB-SQLI — SQL Injection (0.59) | KB-SQLI — SQL Injection (0.69) | KB-SQLI — SQL Injection (0.60) |
+| port scan recon T1046 một nguồn nhiều cổng | keyword | KB-RECON  | KB-RECON — Dò quét cổng (0.36) | KB-RECON — Dò quét cổng (0.47) | KB-RECON — Dò quét cổng (0.45) |
+| SQL injection http.log payload OWASP A03 | keyword | KB-SQLI  | KB-SQLI — SQL Injection (0.60) | KB-SQLI — SQL Injection (0.69) | KB-SQLI — SQL Injection (0.60) |
 | HTTP POST exfiltration T1048 giải mã PCAP | keyword | KB-EXFIL  | KB-EXFIL — Nghi ngờ rò dữ liệu (0.46) | KB-EXFIL — Nghi ngờ rò dữ liệu (0.72) | KB-EXFIL — Nghi ngờ rò dữ liệu (0.69) |
 | C2 beacon files.log hash T1071 | keyword | KB-C2  | KB-C2 — Nghi ngờ C2 (beacon) (0.52) | KB-C2 — Nghi ngờ C2 (beacon) (0.61) | KB-C2 — Nghi ngờ C2 (beacon) (0.61) |
-| FTP truyền file RETR STOR files.log | keyword | KB-FTP-ABUSE  | KB-FTP-ABUSE — Truyền file FTP (0.50) | KB-FTP-ABUSE — Truyền file FTP (0.66) | KB-FTP-ABUSE — Truyền file FTP (0.48) |
-| rollback restart reconciler rule SOAR needs_review | keyword | 10.3b.  | 10.3b. Rollback & Audit bền vữ (0.24); 10.3b. Rollback & Audit bền vữ (0.21); Quyết định (DECISIONS) (0.11) | 10.3b. Rollback & Audit bền vữ (0.62); 10.3b. Rollback & Audit bền vữ (0.55) | 10.3b. Rollback & Audit bền vữ (0.56); 10.3b. Rollback & Audit bền vữ (0.55) |
+| FTP truyền file RETR STOR files.log | keyword | KB-FTP-ABUSE  | KB-FTP-ABUSE — Truyền file FTP (0.51) | KB-FTP-ABUSE — Truyền file FTP (0.66) | KB-FTP-ABUSE — Truyền file FTP (0.48) |
+| rollback restart reconciler rule SOAR needs_review | keyword | 10.3b.  | 10.3b. Rollback & Audit bền vữ (0.24); 10.3b. Rollback & Audit bền vữ (0.21); Quyết định (DECISIONS) (0.16) | 10.3b. Rollback & Audit bền vữ (0.62); 10.3b. Rollback & Audit bền vữ (0.55) | 10.3b. Rollback & Audit bền vữ (0.56); 10.3b. Rollback & Audit bền vữ (0.55); Quyết định (DECISIONS) (0.45) |
 | kubernetes ransomware blockchain quantum | ngoài phạm vi | (rỗng) | (rỗng; điểm cao nhất 0.00) | (rỗng; điểm cao nhất 0.28) | (rỗng; điểm cao nhất 0.17) |
 | công thức nấu phở bò Nam Định | ngoài phạm vi | (rỗng) | (rỗng; điểm cao nhất 0.07) | (rỗng; điểm cao nhất 0.15) | 15.2. Giới hạn cốt lõi (nêu th (0.63); 8.3. RAG giúp gì / không giúp  (0.63); 4.10. AI Hallucination & Evide (0.58) |
-| kẻ tấn công thử đoán mật khẩu tài khoản FTP liên tục | paraphrase | KB-FTP-BRUTE  | KB-FTP-BRUTE — Dò mật khẩu FTP (0.31); Quyết định (DECISIONS) (0.09); Quyết định (DECISIONS) (0.08) | KB-FTP-BRUTE — Dò mật khẩu FTP (0.57) | 15.2. Giới hạn cốt lõi (nêu th (0.63); Quyết định (DECISIONS) (0.59); KB-FTP-BRUTE — Dò mật khẩu FTP (0.58) |
+| kẻ tấn công thử đoán mật khẩu tài khoản FTP liên tục | paraphrase | KB-FTP-BRUTE  | KB-FTP-BRUTE — Dò mật khẩu FTP (0.31); Quyết định (DECISIONS) (0.10) | KB-FTP-BRUTE — Dò mật khẩu FTP (0.57) | 15.2. Giới hạn cốt lõi (nêu th (0.63); Quyết định (DECISIONS) (0.59); KB-FTP-BRUTE — Dò mật khẩu FTP (0.58) |
 | một máy thăm dò xem máy chủ đang mở những dịch vụ nào | paraphrase | KB-RECON  | (rỗng; điểm cao nhất 0.07) | KB-RECON — Dò quét cổng (0.37) | 15.2. Giới hạn cốt lõi (nêu th (0.56); KB-RECON — Dò quét cổng (0.47); 8.3. RAG giúp gì / không giúp  (0.43) |
 | chèn câu lệnh cơ sở dữ liệu độc hại vào tham số của trang web | paraphrase | KB-SQLI  | KB-SQLI — SQL Injection (0.15) | KB-SQLI — SQL Injection (0.44); 8.3. RAG giúp gì / không giúp  (0.38); 15.2. Giới hạn cốt lõi (nêu th (0.37) | 15.2. Giới hạn cốt lõi (nêu th (0.63); 8.3. RAG giúp gì / không giúp  (0.57); KB-SQLI — SQL Injection (0.51) |
 | một nguồn làm ngập máy chủ bằng rất nhiều kết nối nửa mở khiến dịch vụ quá tải | paraphrase | KB-DOS  | KB-DOS — Flood một nguồn (0.22) | 10.1b. Điểm thực thi phản ứng  (0.40); 10.1b. Điểm thực thi phản ứng  (0.37); 10.1b. Điểm thực thi phản ứng  (0.34) | 15.2. Giới hạn cốt lõi (nêu th (0.53); 8.3. RAG giúp gì / không giúp  (0.47); KB-DOS — Flood một nguồn (0.43) |
-| máy trong mạng gửi lượng lớn dữ liệu ra ngoài qua giao thức không mã hoá | paraphrase | KB-EXFIL  | KB-EXFIL — Nghi ngờ rò dữ liệu (0.41); 15.2. Giới hạn cốt lõi (nêu th (0.12) | KB-EXFIL — Nghi ngờ rò dữ liệu (0.55) | 15.2. Giới hạn cốt lõi (nêu th (0.61); 8.3. RAG giúp gì / không giúp  (0.59); 4.10. AI Hallucination & Evide (0.51) |
-| máy bị nhiễm gọi về máy chủ điều khiển đều đặn theo chu kỳ | paraphrase | KB-C2  | KB-C2 — Nghi ngờ C2 (beacon) (0.13) | 15.2. Giới hạn cốt lõi (nêu th (0.30) | 15.2. Giới hạn cốt lõi (nêu th (0.55); 4.10. AI Hallucination & Evide (0.54); 8.3. RAG giúp gì / không giúp  (0.52) |
-| người dùng tải lên và tải xuống tệp qua dịch vụ truyền tệp bất thường | paraphrase | KB-FTP-ABUSE  | KB-FTP-ABUSE — Truyền file FTP (0.21) | KB-FTP-ABUSE — Truyền file FTP (0.40) | KB-FTP-ABUSE — Truyền file FTP (0.56); 15.2. Giới hạn cốt lõi (nêu th (0.47); 8.3. RAG giúp gì / không giúp  (0.43) |
+| máy trong mạng gửi lượng lớn dữ liệu ra ngoài qua giao thức không mã hoá | paraphrase | KB-EXFIL  | KB-EXFIL — Nghi ngờ rò dữ liệu (0.40); 15.2. Giới hạn cốt lõi (nêu th (0.11) | KB-EXFIL — Nghi ngờ rò dữ liệu (0.55) | 15.2. Giới hạn cốt lõi (nêu th (0.61); 8.3. RAG giúp gì / không giúp  (0.59); 4.10. AI Hallucination & Evide (0.51) |
+| máy bị nhiễm gọi về máy chủ điều khiển đều đặn theo chu kỳ | paraphrase | KB-C2  | KB-C2 — Nghi ngờ C2 (beacon) (0.14) | 15.2. Giới hạn cốt lõi (nêu th (0.30) | 15.2. Giới hạn cốt lõi (nêu th (0.55); 4.10. AI Hallucination & Evide (0.54); 8.3. RAG giúp gì / không giúp  (0.52) |
+| người dùng tải lên và tải xuống tệp qua dịch vụ truyền tệp bất thường | paraphrase | KB-FTP-ABUSE  | KB-FTP-ABUSE — Truyền file FTP (0.22) | KB-FTP-ABUSE — Truyền file FTP (0.40) | KB-FTP-ABUSE — Truyền file FTP (0.56); 15.2. Giới hạn cốt lõi (nêu th (0.47); 8.3. RAG giúp gì / không giúp  (0.43) |
 | attacker repeatedly guesses login credentials on the file transfer server | paraphrase | KB-FTP-BRUTE  | (rỗng; điểm cao nhất 0.03) | Quyết định (DECISIONS) (0.49); KB-FTP-BRUTE — Dò mật khẩu FTP (0.39); 8.3. RAG giúp gì / không giúp  (0.36) | (rỗng; điểm cao nhất 0.27) |
 | hướng dẫn cài driver card đồ hoạ NVIDIA trên Windows | ngoài phạm vi | (rỗng) | (rỗng; điểm cao nhất 0.05) | (rỗng; điểm cao nhất 0.01) | (rỗng; điểm cao nhất 0.35) |
 | lịch tiêm vắc xin cho trẻ nhỏ | ngoài phạm vi | (rỗng) | (rỗng; điểm cao nhất 0.05) | (rỗng; điểm cao nhất 0.13) | 15.2. Giới hạn cốt lõi (nêu th (0.46) |
