@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from fixtures.scenarios import uc05_bundle
 from soar.ai.prompt import build_prompt
 from soar.common.config import load_settings
 from soar.common.crypto import canonical_json
+from soar.evaluation.store import git_state
 
 BUDGET = 14000
 
@@ -44,3 +47,8 @@ async def test_kb_passages_go_last_and_one_stays(tmp_path: Path) -> None:
     p = build_prompt(bundle, chunks, s)
     assert p.kb_dropped == 2 and p.user.count("kb_reference") >= 1 and "d0" in p.user
     assert p.trimmed[0]["shown"] == 10  # records thin to the floor first, only then KB passages go
+
+
+def test_git_state_takes_the_commit_from_env_without_a_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SOAR_GIT_COMMIT", "abc1234")
+    assert git_state(tmp_path)["commit"] == "abc1234"

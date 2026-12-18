@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -76,4 +77,6 @@ def git_state(cwd: str | Path = ".") -> dict[str, Any]:
         return r.stdout.strip() if r.returncode == 0 else None
 
     status = git("status", "--porcelain")
-    return {"commit": git("rev-parse", "HEAD") or "unknown", "dirty": None if status is None else bool(status)}
+    # SOAR_GIT_COMMIT: the VM5 workdir is a copy without .git; the operator states the commit it was copied from.
+    commit = git("rev-parse", "HEAD") or os.environ.get("SOAR_GIT_COMMIT") or "unknown"
+    return {"commit": commit, "dirty": None if status is None else bool(status)}
