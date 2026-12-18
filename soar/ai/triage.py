@@ -61,6 +61,11 @@ class TriageService:
         parts = build_prompt(bundle, rag_chunks, self.settings)
         kb_ids = frozenset(str(c.get("doc_id")) for c in rag_chunks or [])
         out = TriageOutcome("triage_failed", None)
+        if parts.trimmed or parts.kb_dropped:
+            out.warnings.append(
+                f"prompt_trimmed: {len(parts.trimmed)} evidence item(s) thinned {list(parts.trimmed)}, "
+                f"{parts.kb_dropped} KB passage(s) dropped (llm_prompt_budget_chars)"
+            )
         user = parts.user
         rejected = False
         for attempt in (1, 2):  # first try + exactly one repair
