@@ -481,3 +481,33 @@
 | 12-04 09:04 | claude | sửa tests/safety/test_user_scripts.py |  |
 | 12-04 09:04 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv/bin/python -m pytest -q tests/safety/t… |  |
 | 12-04 09:05 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv/bin/python -m pytest -q 2>&1 / tail -5… |  |
+| 12-18 11:06 | claude | dùng skill orchestration |  |
+| 12-18 11:07 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv/bin/python -V && .venv/bin/pip list 2>… |  |
+| 12-18 11:07 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv/bin/python -m pip list 2>&1 / head -60… |  |
+| 12-18 11:07 | claude | cd /tmp/claude-1000/s/692244304274/scratchpad 2>/dev/null // mkdir -p /tmp/claude-1000/s/692244304274/scratch… |  |
+| 12-18 11:09 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && head -40 fixtures/run_evaluation.py; grep -n… |  |
+| 12-18 11:09 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && ls .venv/lib/python3.14/site-packages/*.pth … |  |
+| 12-18 11:11 | claude | mkdir -p /tmp/claude-1000/s/692244304274/scratchpad/specs && cd /tmp/claude-1000/s/692244304274/scratchpad/sp… |  |
+| 12-18 11:29 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && git status --short && git merge --no-ff t4ma… |  |
+| 12-18 11:32 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && git merge --no-ff t4ma1012/safety-recovery -… |  |
+| 12-18 11:34 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && git merge --no-ff t4ma1012/rag-semantic -m "… |  |
+| 12-18 11:34 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && L=/tmp/claude-1000/s/692244304274/scratchpad… |  |
+| 12-18 11:34 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && D=/tmp/claude-1000/s/692244304274/scratchpad… |  |
+| 12-18 11:35 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && D=/tmp/claude-1000/s/692244304274/scratchpad… |  |
+| 12-18 11:35 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && D=/tmp/claude-1000/s/692244304274/scratchpad… |  |
+| 12-18 11:35 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && cat >> docs/DECISIONS.md <<'EOF' / D45 / RAG… |  |
+| 12-18 11:36 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' p="soar/evaluation/runner.… |  |
+| 12-18 11:36 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv/bin/python -m pytest -q tests/unit/tes… |  |
+| 12-18 11:36 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && sed -i 's/^ assert r\["rag_backend"\] in (No… |  |
+| 12-18 11:36 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 -c " p='docs/EVALUATION.md';s=open(p… |  |
+| 12-18 11:36 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && L=/tmp/claude-1000/s/692244304274/scratchpad… |  |
+| 12-18 11:37 | claude | tạo docs/SPEC_MATRIX.md |  |
+| 12-18 11:41 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' p="tests/unit/test_evaluat… |  |
+| 12-18 11:42 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && D=/tmp/claude-1000/s/692244304274/scratchpad… |  |
+| 12-18 11:42 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && git log -3 --format="%h %s" -- docs/NHAT_KY_… |  |
+| 12-18 11:42 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && .venv/bin/python -c "from soar.rag.store imp… |  |
+| 12-18 11:43 | claude | tạo docs/IMPLEMENTATION_REVIEW_HANDOFF.md |  |
+| 12-18 11:43 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' p="docs/IMPLEMENTATION_REV… |  |
+| 12-18 11:43 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && HF_HUB_OFFLINE=1 /home/t4ma/orca/workspaces/… |  |
+| 12-18 11:43 | claude | cd "/mnt/d/HK3/NT534 An toàn mạng máy tính nâng cao/Đồ án/LT" && python3 - <<'EOF' p="docs/PROGRESS.md"; s=op… |  |
+| 12-18 11:44 | claude | tạo docs/GIAI_THICH/2026-12-18-rag-danh-gia-an-toan.md |  |
