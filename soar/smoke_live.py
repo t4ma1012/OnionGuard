@@ -176,6 +176,7 @@ async def _try_model(
         return USAGE
     try:
         kb = load_knowledge_base()
+        print(f"RAG backend: {kb.backend} ({kb.fallback_reason or 'ok'})")
     except (OSError, ValueError):
         kb = None
         print("(không nạp được kho kiến thức RAG)")
