@@ -73,6 +73,8 @@ class Settings(BaseModel):
     )
     checkpoint_db: str = "data/soar.db"
     audit_path: str = "data/audit.jsonl"
+    # Rotate the audit file at start-up past this size (hash chain continues across parts); 0 = never.
+    audit_rotate_bytes: int = Field(default=64 * 1024 * 1024, ge=0)
     dlq_path: str = "data/dlq.jsonl"
     start_from: Literal["oldest", "live_end"] = "oldest"
     # Zeek writes in batches; logs may appear minutes after the traffic (verified on lab).

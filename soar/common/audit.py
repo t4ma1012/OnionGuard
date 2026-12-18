@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +17,63 @@ from soar.common.crypto import canonical_json, hmac_sha256_hex, hmac_verify, loa
 _GENESIS_HASH = "0" * 64
 _REQUIRED_RECORD_KEYS = frozenset({"seq", "ts", "event", "data", "prev_hash", "hash"})
 _REQUIRED_CKPT_KEYS = frozenset({"seq", "hash", "hmac"})
+ROTATED_EVENT = "audit_rotated"
+
+
+def _segment_re(path: Path) -> re.Pattern[str]:
+    return re.compile(re.escape(path.name) + r"\.(\d{12})-(\d{12})$")
+
+
+def segments(path: str | Path) -> list[Path]:
+    """Rotated parts of *path* (``<name>.<first seq>-<last seq>``), oldest first; the live file is not included."""
+    p = Path(path)
+    pat = _segment_re(p)
+    found = [(int(m.group(1)), q) for q in p.parent.glob(p.name + ".*") if (m := pat.fullmatch(q.name))]
+    return [q for _, q in sorted(found)]
+
+
+def _last_record(path: Path) -> dict[str, Any] | None:
+    if not path.exists():
+        return None
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if not lines:
+        return None
+    if not lines[-1].strip():
+        raise ValueError("Corrupt audit log: trailing blank line")
+    last = json.loads(lines[-1])
+    if not isinstance(last, dict) or not (_REQUIRED_RECORD_KEYS <= last.keys()):
+        raise ValueError("Corrupt audit log: invalid last record")
+    return last
+
+
+def rotate_if_large(path: str | Path, max_bytes: int) -> Path | None:
+    """Start-up rotation: move a live file larger than *max_bytes* to ``<name>.<first>-<last>``.
+
+    The chain is not restarted: the new live file continues seq and prev_hash from the segment and
+    opens with an ``audit_rotated`` record, so ``verify_chain`` checks all parts as one chain.
+    Segments are never deleted here. Call only while no other writer holds the file (start-up).
+    """
+    p = Path(path)
+    if max_bytes <= 0 or not p.exists() or p.stat().st_size <= max_bytes:
+        return None
+    ok, bad, why = verify_chain(p)
+    if not ok:  # never bury a broken chain inside a segment: leave it for a human
+        raise ValueError(f"audit log not rotated, chain invalid at seq {bad}: {why}")
+    first = json.loads(p.read_text(encoding="utf-8").split("\n", 1)[0])
+    last = _last_record(p)
+    assert last is not None
+    seg = p.with_name(f"{p.name}.{first['seq']:012d}-{last['seq']:012d}")
+    if seg.exists():
+        raise ValueError(f"audit segment already exists: {seg}")
+    os.replace(p, seg)
+    dir_fd = os.open(p.parent, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+    info = {"segment": seg.name, "last_seq": last["seq"], "last_hash": last["hash"], "bytes": seg.stat().st_size}
+    AuditLog(p).append(ROTATED_EVENT, info)
+    return seg
 
 
 class AuditLog:
@@ -30,17 +88,12 @@ class AuditLog:
         self._load_tail()
 
     def _load_tail(self) -> None:
-        if not self.path.exists():
+        last = _last_record(self.path)
+        if last is None:  # empty live file: continue the chain of the newest segment (crash right after rotation)
+            parts = segments(self.path)
+            last = _last_record(parts[-1]) if parts else None
+        if last is None:
             return
-        content = self.path.read_text(encoding="utf-8")
-        if not content:
-            return
-        lines = content.splitlines()
-        if not lines[-1].strip():
-            raise ValueError("Corrupt audit log: trailing blank line")
-        last = json.loads(lines[-1])
-        if not isinstance(last, dict) or not (_REQUIRED_RECORD_KEYS <= last.keys()):
-            raise ValueError("Corrupt audit log: invalid last record")
         seq = last["seq"]
         digest = last["hash"]
         if not isinstance(seq, int) or isinstance(seq, bool) or not isinstance(digest, str):
@@ -95,19 +148,23 @@ class AuditLog:
 
 
 def verify_chain(path: str | Path) -> tuple[bool, int | None, str]:
-    """Verify hash-chain integrity of an audit JSONL file.
+    """Verify hash-chain integrity of an audit JSONL file and its rotated segments, as one chain.
 
-    Detects field edits, deletions, insertions, and reordered lines.
+    Detects field edits, deletions, insertions, reordered lines and a missing or altered segment
+    (each part must start exactly where the previous one ended, the first at seq 1 / genesis).
     Returns ``(ok, first_bad_seq, reason)``.
     """
     audit_path = Path(path)
-    if not audit_path.exists():
+    parts = segments(audit_path)
+    if not audit_path.exists() and not parts:
         return (False, None, "audit file does not exist")
-    content = audit_path.read_text(encoding="utf-8")
-    if content == "":
+    lines: list[str] = []
+    for part in [*parts, audit_path]:
+        if part.exists():
+            lines += part.read_text(encoding="utf-8").splitlines()
+    if not lines:
         return (True, None, "empty audit log")
 
-    lines = content.splitlines()
     expected_seq = 1
     expected_prev_hash = _GENESIS_HASH
 
@@ -150,8 +207,12 @@ def verify_checkpoints(path: str | Path, key: bytes) -> tuple[bool, int | None, 
         return (False, None, "checkpoint file does not exist")
 
     audit_hashes: dict[int, str] = {}
-    if audit_path.exists():
-        for idx, line in enumerate(audit_path.read_text(encoding="utf-8").splitlines(), start=1):
+    audit_lines: list[str] = []
+    for part in [*segments(audit_path), audit_path]:  # checkpoints may point into rotated segments
+        if part.exists():
+            audit_lines += part.read_text(encoding="utf-8").splitlines()
+    if audit_lines:
+        for idx, line in enumerate(audit_lines, start=1):
             if not line.strip():
                 return (False, idx, f"blank line in audit log at line {idx}")
             try:

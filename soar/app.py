@@ -27,7 +27,7 @@ import structlog
 from soar.ai.fallback_rules import rule_based_triage
 from soar.ai.llm.factory import LLMChoice, select_llm
 from soar.ai.triage import TriageService
-from soar.common.audit import AuditLog
+from soar.common.audit import AuditLog, rotate_if_large
 from soar.common.config import Settings, load_settings
 from soar.common.crypto import load_hmac_key, sha256_hex
 from soar.common.db import connect
@@ -151,6 +151,7 @@ class CleanupApp:
         self.settings = settings
         self._lock = single_instance(f"{settings.actions_db}.lock")
         torn = repair_torn_tail(settings.audit_path)
+        rotate_if_large(settings.audit_path, settings.audit_rotate_bytes)
         self.audit = AuditLog(settings.audit_path)
         if torn:
             self.audit.append("audit_torn_tail", {"bytes": len(torn), "sha256": sha256_hex(torn.hex())})
@@ -221,6 +222,7 @@ class App:
         self.settings, self.clock = settings, clock
         self._lock = single_instance(f"{settings.actions_db}.lock")
         torn = repair_torn_tail(settings.audit_path)
+        rotate_if_large(settings.audit_path, settings.audit_rotate_bytes)
         self.audit = AuditLog(settings.audit_path)
         if torn:
             self.audit.append("audit_torn_tail", {"bytes": len(torn), "sha256": sha256_hex(torn.hex())})

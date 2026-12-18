@@ -14,6 +14,7 @@ zeek_logs:
   - notice.log
 checkpoint_db: "data/soar.db"
 audit_path: "data/audit.jsonl"
+audit_rotate_bytes: 67108864  # xoay file audit lúc khởi động khi > 64 MiB; chuỗi hash nối tiếp qua các đoạn (D49)
 dlq_path: "data/dlq.jsonl"
 start_from: "oldest"
 late_window_seconds: 600  # Zeek ghi theo lô, có thể trễ vài phút (đã xác minh)

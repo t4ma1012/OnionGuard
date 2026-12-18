@@ -144,3 +144,21 @@ def test_service_without_secrets_starts_in_cleanup_mode_even_without_other_files
     assert main(["--config", str(config), "--once"]) == 0
     assert "CHẾ ĐỘ DỌN DẸP (thiếu TELEGRAM_BOT_TOKEN)" in capsys.readouterr().err
     assert "cleanup_mode_start" in (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
+
+
+async def test_restart_rotates_a_large_audit_and_keeps_one_chain(tmp_path: Path) -> None:
+    """D49: rotation runs at start-up; the restarted service keeps writing the same chain."""
+    rig = Rig(tmp_path, live=True)
+    rig.start()
+    await rig.cycle()
+    victim = rig.victim
+    assert victim is not None
+    rig.settings = rig.settings.model_copy(update={"audit_rotate_bytes": 1})
+    cleanup = await cleanup_after(rig, victim)
+    await cleanup.run_once()
+    audit = Path(rig.settings.audit_path)
+    parts = list(audit.parent.glob(audit.name + ".0*"))
+    assert len(parts) == 1
+    first_live = json.loads(audit.read_text(encoding="utf-8").splitlines()[0])
+    assert first_live["event"] == "audit_rotated"
+    assert verify_chain(audit)[0]
