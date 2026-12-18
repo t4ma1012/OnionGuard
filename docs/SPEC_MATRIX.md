@@ -1,0 +1,41 @@
+# Ma trận yêu cầu ↔ triển khai ↔ bằng chứng (spec `docs/spec/02_SECURITY_ONION_AI_SOAR_2.md`)
+
+Cập nhật 2026-12-18, nhánh `phase4-7` (sau 3 lần gộp: `33345d2` eval, `32027ce` safety, `9439bc2` RAG).
+Mức bằng chứng: **giả lập** = test tự động với FakeLLM / FakeTelegram / executor giả / iptables giả (không chứng minh hành vi trên máy thật);
+**dev thật** = chạy thật trên máy dev WSL (model cục bộ, không mạng LLM); **lab thật** = đã chạy trên VM5/SO/VIC/Telegram/LLM thật (ghi file nguồn);
+**PENDING** = chưa làm, cần lab, con người hoặc tiền. Không có số nào ở đây được ước lượng.
+
+| Spec | Yêu cầu | Triển khai | Bằng chứng | Còn PENDING (bước lab / người) |
+|---|---|---|---|---|
+| §3.3, §10.5 | HITL, whitelist, fail-closed, DRY-RUN mặc định | `soar/response/policy.py`, `executor.py` (D16: chỉ `SOAR_EXECUTOR_LIVE=1`), `config/settings.yaml` protected_assets | giả lập: TC11–TC13, `test_default_is_dry_run_and_says_so`; lab thật: DRY-RUN đầu-cuối với hydra (`docs/BAO_CAO_VM5_THAT.md` Đợt 9–10) | Bật LIVE trên VIC thật (`docs/CHECKLIST_CUOI.md`) |
+| §6.1b–6.4 | Adapter A file-based, chuẩn hóa, Evidence Bundle có dữ liệu thật + integrity | `soar/integration/` | lab thật: đọc SO thật (`docs/BAO_CAO_CHAY_THAT.md`) | Adapter B/C, PCAP programmatic (OPEN_ITEMS) |
+| §7.2–7.5 | JSON schema, validator, MITRE chỉ khi có căn cứ, chống injection | `soar/ai/validator.py`, `prompt.py` (df5fb53), `triage.py` | giả lập: TC09, TC10, TC15, test prompt↔validator MITRE (f6b5e7b); lab thật: Groq Đợt 9 | Đo lại `mitre_downgraded` với Groq thật |
+| §7 / §12 | Lỗi provider (Groq 400 `json_validate_failed`) không mất cảnh báo | `openai_compat.py` `LLMInvalidOutput` + lượt sửa (D47, 3094b51) | giả lập: httpx MockTransport | Đếm `provider_rejected` trong audit Groq thật |
+| §8.1–8.2, Phase 4 | Chunk → **embedding** → **vector DB** → top-k cosine lọc nhãn → citation | `soar/rag/semantic.py` (sentence-transformers cục bộ, FAISS `IndexFlatIP` / quét python), `store.py` (D45) | dev thật: 507 test trong `.venv-rag` với model thật + FAISS; `docs/RAG_EVAL.md` (bảng sinh tự động) | Cài wheel + model lên VM5 (`docs/RAG_SEMANTIC.md` §5); hiện VM5 chạy TF-IDF có `fallback_reason` |
+| §8.2 | Chỉ mục lưu bền, nguồn kiểm chứng được | manifest + sha256 file vector + dấu vân tay KB, ghi nguyên khối, sai → dựng lại; citation path+dòng+sha256 | giả lập: test chỉ mục bị sửa/hỏng/lệch model | — |
+| Phase 4 | Không có tài liệu → rỗng, không bịa; `require_semantic` fail-closed | `NO_KB_ANSWER`, `backend="unavailable"` | giả lập: TC14, test fail-closed | — |
+| §8.4 | Precision@K, Recall@K, failure rate, citation verifiable | `python -m soar.rag.eval` | dev thật (22 truy vấn, nhãn do người viết code gán, ngưỡng chỉnh trên chính bộ này): TF-IDF P@3 0.79 / R@3 0.85; MiniLM đa ngữ 0.78 / 0.88; ngoài phạm vi rỗng 5/5 cả hai | Nhãn truy vấn do analyst xác nhận; citation correctness của câu trả lời LLM thật |
+| §9.2–9.5 | Telegram: allowlist, RBAC, token một lần ≤ 64 byte, hạn, replay | `soar/telegram/` | giả lập: TC01–TC05; lab thật: Telegram thật bấm Duyệt / Gỡ chặn (OPEN_ITEMS) | "Từ chối", "Thêm ngữ cảnh" trên Telegram thật |
+| §9.4 | Phản hồi không làm mất đầu tin (rule, IP, action id) | `render.fit()` giữ đầu + dòng mới nhất, đếm UTF-16 (46b92b2) | giả lập | Xem tin dài thật (> 30 dòng cùng nguồn) |
+| §10.3b | Rollback bền, restart, rule sửa tay → `needs_review` | `reconciler.py` | giả lập: TC06–TC08 trên `soar_contain.sh` thật + iptables giả | VIC thật với LIVE |
+| §10.3b | Rule mồ côi (`add` tới muộn), rule lạ không đụng | `Reconciler.scan_orphans` + `soar_contain.sh list` (D46, 9514239) | giả lập | `list` thật qua `command=` trên VIC; thêm tay rule mồ côi trên lab |
+| §10.3b | Đóng `needs_review` có kiểm soát | nút `resolve_review` (chỉ `senior_analyst`, hỏi lại VIC, không bao giờ `add`) | giả lập | Senior thật bấm trên Telegram |
+| §14.1 | Ba nhánh: baseline thủ công / LLM / LLM+RAG | `python -m soar.evaluation` (D48) | dev thật: chạy `fake` hai lần ra cùng `results_digest`; 46 test | Phiên baseline thủ công thật; chạy LLM thật trên VM5 |
+| §14.2 | Label accuracy, rubric, grounding, hallucination, thiếu dữ liệu, citation, thời gian, token, chi phí, an toàn | `soar/evaluation/metrics.py`, `config/eval/rubric.yaml`, phiếu chấm che nhánh | giả lập: mỗi chỉ số có test trên dữ liệu tay; báo cáo `fake` ghi "pipeline check — not model quality" | **Mọi số chất lượng**: nhãn analyst, ≥ 2 người chấm, giá token (`config/eval/prices.yaml` đang null), độ trễ alert→Telegram |
+| §14.5 | TC01–TC15 | `fixtures/run_evaluation.py` → `docs/TEST_REPORT.md` | giả lập (số trong `docs/eval_results.csv`; cột ghi chú là phần còn cần máy thật) | như cột ghi chú |
+| §15 | Audit bền, không mất | audit chuỗi hash | giả lập + lab thật | Xoay vòng file audit (thiết kế trong `docs/SAFETY_RECOVERY.md` mục 6, chưa làm) |
+
+## Lệnh chạy lại
+
+```bash
+.venv/bin/python -m pytest -q                       # suite chính (không torch: nhánh ngữ nghĩa skip có lý do)
+.venv/bin/ruff check soar tests && .venv/bin/mypy --strict soar
+# RAG ngữ nghĩa với model thật (venv riêng, xem docs/RAG_SEMANTIC.md §4)
+HF_HUB_OFFLINE=1 .venv-rag/bin/python -m pytest -q
+HF_HUB_OFFLINE=1 .venv-rag/bin/python -m soar.rag.eval --semantic <model_dir>
+# Đánh giá Phase 7 (chế độ fake = chỉ kiểm đường chạy)
+.venv/bin/python -m soar.evaluation run --out /tmp/eval1 --repeats 2
+.venv/bin/python -m soar.evaluation report --out /tmp/eval1
+```
+
+Ngoài phạm vi đợt này (để sau theo yêu cầu): chạy usecase trên lab, quay video, bật LIVE, mọi phép đo bằng LLM trả phí.

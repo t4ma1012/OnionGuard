@@ -8,7 +8,7 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | `community_id` có bật trong Suricata/Zeek của SO không | `soar/integration` | xem 1 bản ghi eve/conn.log có trường `community_id` | **ĐÃ XÁC MINH** (có sẵn dạng `1:<base64>`, không tự tính lại) |
 | Cách lấy PCAP programmatic trên bản SO free | `soar/integration/pcap.py` | thử `/nsm/suripcap/` hoặc SOC PCAP UI | Chưa xác minh |
 | Nhà cung cấp/model LLM | `config/settings.yaml` | chọn theo mục 12 spec | Groq `openai/gpt-oss-20b` (D39) |
-| Model embedding | `soar/rag/store.py` | Phase 4 dùng TF-IDF (D13); chỉ cần model nếu muốn embedding thật | Chưa dùng |
+| Model embedding + vector DB trên VM5 | `soar/rag/semantic.py`, `config/rag_sources.yaml` (`embedding:`) | Đã làm trên máy dev (D45): `paraphrase-multilingual-MiniLM-L12-v2` + FAISS, đo trong `docs/RAG_EVAL.md`. VM5: cài wheel + chép model + `index_dir` ghi được theo `docs/RAG_SEMANTIC.md` §5 | Code xong; **VM5 chưa cài** (đang chạy TF-IDF, `fallback_reason` ghi rõ) |
 | Định dạng Zeek trên SO (JSON với `ts` hay TSV) | `soar/integration/normalize.py` | Xem trực tiếp 1 dòng `/nsm/zeek/logs/current/conn.log` trên SO | **ĐÃ XÁC MINH** (JSON từng dòng, `ts` epoch float, có field mở rộng như `ja4`/`orig_mac_oui`, bỏ TODO) |
 | Đường dẫn và cấu trúc xoay file Zeek trong thư mục ngày | `soar/integration/adapter_a_file.py` | Kiểm tra `/nsm/zeek/logs/current` và `/nsm/zeek/logs/YYYY-MM-DD/` trên SO | **ĐÃ XÁC MINH** (`current` là symlink tới `/nsm/zeek/spool/logger`; xoay mỗi giờ sang `<YYYY-MM-DD>/<type>.<HH:MM:SS>-<HH:MM:SS>.log.gz`; không giả định có `ftp.log`/`http.log`, bỏ TODO) |
 | Endpoint, index pattern và cơ chế xác thực Elasticsearch nội bộ trên SO (Adapter B) | `soar/integration/adapter_b_es.py` | Kiểm tra cấu hình Elasticsearch / Elastic Agent trên SO | Chưa xác minh |
@@ -22,10 +22,11 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | Executor SSH tới VIC thật, `shellcheck` cho `soar_contain.sh` | `soar/response/executor.py`, `scripts/` | làm theo `scripts/setup_vic_soar_exec.md` mục 7 | Chưa xác minh |
 | Giới hạn: ai giữ key `soar-exec` gọi thẳng được wrapper (không qua policy/duyệt); danh sách bảo vệ trên VIC là bản chép tĩnh | `scripts/soar_contain.sh` | giữ key chỉ cho user `soar`; đổi `protected_assets` thì cài lại wrapper | Chấp nhận tạm |
 | Giới hạn: flood giả mạo IP nguồn có thể làm policy UC05 đề xuất chặn máy vô can; chỉ người duyệt ngăn được | `config/policies/PCY-CONTAIN-DOS.yaml` | quyết ở CAU_HOI 18 | Chưa quyết |
-| Giới hạn: lệnh `add` treo trên VIC quá 120 s rồi mới chạy sẽ để lại rule không ai theo dõi | `soar/response/reconciler.py` | `soar_contain.sh list` đối chiếu với store (chưa làm) | Chưa làm |
+| Giới hạn: lệnh `add` treo trên VIC quá 120 s rồi mới chạy sẽ để lại rule không ai theo dõi | `soar/response/reconciler.py` (`scan_orphans`) | `docs/SAFETY_RECOVERY.md` mục "Còn PENDING trên lab" bước 1–2 | **Đã làm** (D46, test giả lập); chờ thử `list` thật trên VIC |
 | Firewall VM5 cho phép theo IP đã phân giải (`vm5-egress.sh`, timer 10 phút): IP Gemini đổi nhanh có thể làm gọi LLM lỗi chập chờn (khi đó dùng phân tích theo luật) | `/usr/local/sbin/vm5-egress.sh` trên VM5 | theo dõi audit `triage_*`; nếu hay lỗi thì cho timer chạy dày hơn hoặc gộp IP cũ | Chưa quan sát |
 | Unit `soar-app.service` chạy thật, bật live bằng drop-in. Telegram Bot API thật đã xác minh bằng `smoke_live --telegram` | `scripts/soar-app.service` | `docs/CHECKLIST_SANG_MAI.md` bước 5–7 | Unit chưa chạy |
-| Giới hạn: action `needs_review` chặn đề xuất mới cho cùng IP, chưa có lệnh đóng; chưa xoay vòng file audit | `soar/response/state_store.py` | làm sau | Chưa làm |
+| Action `needs_review` chặn đề xuất mới cho cùng IP | `soar/response/reconciler.py` (`resolve_review`), `soar/telegram/callbacks.py` | `SAFETY_RECOVERY.md` bước 3 (senior thật bấm "Đã xử lý") | **Đã làm** (D46, test giả lập); chờ Telegram thật |
+| Chưa xoay vòng file audit | `soar/common/audit.py` | thiết kế trong `docs/SAFETY_RECOVERY.md` mục 6 (chuỗi hash nối qua file) | Chưa làm (không nhỏ) |
 | Timer hết hạn trên VIC thật (`systemd-run` do root gọi, tự gỡ khi VM5 chết) | `scripts/soar_contain.sh` | `setup_vic_soar_exec.md` mục 7, bài thử tự gỡ | Chưa xác minh (mới thử cú pháp bằng timer user trên WSL) |
 | Chế độ dọn dẹp chạy dưới systemd trên VM5 khi thiếu file bí mật | `soar/app.py`, `scripts/soar-app.service` | đổi tên tạm file bí mật, restart, xem journal | Chưa xác minh |
 | `user_run_vm5.sh`, `user_run_vic.sh` trên máy thật (mới chạy với lệnh hệ thống giả lập) | `scripts/` | chạy `--dry-run` rồi chạy thật theo `CHECKLIST_CUOI.md` | Chưa xác minh |
@@ -37,7 +38,8 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | `vm5-egress.sh`: đã sửa để dùng IP cũ khi phân giải lỗi (áp 2026-12-04 03:01) | `/usr/local/sbin/vm5-egress.sh` | `journalctl -u vm5-egress` có dòng "không phân giải được" mà Telegram vẫn thông | Đã áp; nhánh lỗi chưa gặp trên máy thật |
 | Nghỉ khi quá tải (D37) trên lab thật | `soar/ai/llm/openai_compat.py` | cần một đợt LLM trả 503/quá hạn khi có tấn công | Chưa gặp |
 | Groq gói free: 8000 token/phút; một bundle thật dùng 7079 | `config/settings.yaml` | đếm `triage_fallback` khi có hai đợt tấn công sát nhau | Một đợt thật đạt (2026-12-04); hai đợt sát nhau chưa thử |
-| Groq trả HTTP 400 `json_validate_failed` thì không có lượt sửa, dùng luôn luật dự phòng (1/7 lần đo) | `soar/ai/llm/openai_compat.py` | đếm trong audit; nhiều thì đưa `failed_generation` vào lượt sửa của validator | Chưa làm |
-| Nhiều dòng "cùng nguồn" nối vào một tin duyệt: `progress()` giữ phần cuối nên có thể cắt mất đầu tin (tên rule, IP) | `soar/telegram/bot.py` | tấn công kéo dài, xem tin trên Telegram | Chưa làm |
+| Groq trả HTTP 400 `json_validate_failed` (1/7 lần đo) | `soar/ai/llm/openai_compat.py`, `soar/ai/triage.py` | đếm `provider_rejected` trong audit Groq thật | **Đã làm** (D47, test MockTransport); chờ đếm trên Groq thật |
+| Nhiều dòng "cùng nguồn" nối vào một tin duyệt có thể cắt mất đầu tin | `soar/telegram/render.py` (`fit`) | tấn công kéo dài, xem tin trên Telegram | **Đã làm** (giữ đầu + dòng mới nhất, đếm UTF-16); chờ xem Telegram thật |
 | Kho RAG chứa kết quả mong đợi của UC01–UC07 (rò rỉ đáp án) | `config/rag_sources.yaml` | — | **ĐÃ SỬA** 2026-12-04 (D43); chờ đo lại bước B với kho mới |
-| `mitre_downgraded` xuất hiện ở lần chạy thật và các lần đo Groq: nghi prompt chưa nói rõ `basis` phải chứa `item_id` | `soar/ai/prompt.py` | sửa prompt rồi đo lại | Chưa làm |
+| `mitre_downgraded` xuất hiện ở lần chạy thật và các lần đo Groq | `soar/ai/prompt.py` | đo lại với Groq thật | Prompt đã sửa (df5fb53), test prompt khớp validator (f6b5e7b); **chờ đo lại** |
+| Đánh giá Phase 7: bundle thật, nhãn analyst, phiên baseline thủ công, chấm tay che nhánh, chạy LLM thật, giá token | `soar/evaluation`, `config/eval/` | `docs/EVALUATION.md` (lệnh từng bước) | Khung xong (D48); **mọi số liệu chất lượng PENDING** |
