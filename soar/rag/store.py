@@ -12,6 +12,7 @@ and can never act as evidence or as an instruction.
 from __future__ import annotations
 
 import math
+import os
 import re
 from collections import Counter
 from collections.abc import Sequence
@@ -293,6 +294,9 @@ def load_knowledge_base(
     never raised here: they show up as ``kb.backend`` / ``kb.fallback_reason``.
     """
     config = RagConfig.model_validate(yaml.safe_load(Path(config_path).read_text(encoding="utf-8")))
+    # Deploy override: /opt/soar/app is read-only, so VM5 points these at /var/lib/soar via a systemd drop-in.
+    config.embedding.index_dir = os.environ.get("SOAR_RAG_INDEX_DIR") or config.embedding.index_dir
+    model_path = model_path or os.environ.get("SOAR_RAG_MODEL_PATH") or None
     chunks: list[Chunk] = []
     for source in config.sources:
         lines = _resolve_source(Path(root), source.path).read_text(encoding="utf-8").splitlines()

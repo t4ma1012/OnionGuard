@@ -231,3 +231,11 @@ def test_unusable_model_files_raise_unavailable() -> None:
 
     with pytest.raises(SemanticUnavailable):
         SentenceTransformerEmbedder("/nonexistent/model/dir")
+
+
+def test_env_overrides_point_index_and_model_outside_the_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SOAR_RAG_INDEX_DIR", str(tmp_path / "idx"))
+    monkeypatch.setenv("SOAR_RAG_MODEL_PATH", str(tmp_path / "no-such-model"))
+    kb = load_knowledge_base()
+    assert kb.config.embedding.index_dir == str(tmp_path / "idx")
+    assert kb.backend == "tfidf" and "no-such-model" in (kb.fallback_reason or "")  # override reached the loader
