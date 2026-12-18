@@ -63,6 +63,7 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--repeats", type=int, default=1)
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--overwrite", action="store_true")
+    r.add_argument("--pace-seconds", type=float, default=0.0, help="sleep between real LLM calls (token/min cap)")
     r.add_argument("--settings", default="config/settings.yaml")
     r.add_argument("--rag-config", default="config/rag_sources.yaml")
     r.add_argument("--root", default=".", help="repo root the KB paths are relative to")
@@ -113,6 +114,7 @@ def main(argv: list[str] | None = None) -> int:
                     a.cases,
                     a.root,
                     a.overwrite,
+                    a.pace_seconds,
                 )
             )
             print(f"{m['n_rows']} rows -> {out}/results.jsonl | digest {m['results_digest'][:16]} | {m['label']}")

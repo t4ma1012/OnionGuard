@@ -7,6 +7,7 @@ quality. `configured` calls the LLM from config/settings.yaml over the network a
 
 from __future__ import annotations
 
+import asyncio
 import json
 import platform
 import random
@@ -155,6 +156,7 @@ async def run(
     cases_path: str = "config/eval/cases.yaml",
     root: str = ".",
     overwrite: bool = False,
+    pace_seconds: float = 0.0,
 ) -> dict[str, Any]:
     bad = [a for a in arms if a not in AI_ARMS]
     if bad or not arms:
@@ -190,7 +192,9 @@ async def run(
     random.Random(seed).shuffle(plan)  # order effects (rate limits, caches) must not favour one arm
     audit = AuditLog(out / "audit.jsonl")
     started, rows = now_iso(), []
-    for case, arm, rep in plan:
+    for n, (case, arm, rep) in enumerate(plan):
+        if n and real and pace_seconds > 0:
+            await asyncio.sleep(pace_seconds)  # provider token-per-minute cap; only for real calls
         bundle = bundles[case.case_id]
         inner = real or FakeLLMClient(_fake_answer(bundle, settings, case))
         llm = _Recording(inner)
