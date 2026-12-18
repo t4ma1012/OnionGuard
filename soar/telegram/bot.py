@@ -152,6 +152,8 @@ class SocBot:
                 try:
                     if message_id == 0:
                         message_id = await self.client.send_message(chat_id, body, buttons)
+                        if not key.startswith("reply:"):  # first delivery: alert->Telegram latency (§14.2)
+                            self.callbacks.audit.append("telegram_delivered", {"key": key, "chat_id": chat_id})
                     else:
                         await self.client.edit_message(chat_id, message_id, body, buttons)
                 except TelegramError as exc:

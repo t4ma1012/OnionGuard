@@ -312,6 +312,7 @@ class IntegrationService:
                 "alert_id": alert.internal_id,
                 "sha256": sha256_val,
                 "item_count": len(bundle.evidence_items),
+                "event_time": alert.event_time.isoformat(),  # for alert->Telegram latency (soar.evaluation ops)
             }
             if repeats:
                 record["merged_alerts"] = len(group)
