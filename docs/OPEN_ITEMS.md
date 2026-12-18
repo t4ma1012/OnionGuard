@@ -6,7 +6,7 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 |---|---|---|---|
 | Tên interface lab của VIC (`ens34`?) | `scripts/soar_contain.sh` (`LAB_IFACE="CHANGE_ME"`, script từ chối chạy khi chưa sửa) | `ip a` trên VIC, theo `scripts/setup_vic_soar_exec.md` | Chưa xác minh |
 | `community_id` có bật trong Suricata/Zeek của SO không | `soar/integration` | xem 1 bản ghi eve/conn.log có trường `community_id` | **ĐÃ XÁC MINH** (có sẵn dạng `1:<base64>`, không tự tính lại) |
-| Cách lấy PCAP programmatic trên bản SO free | `soar/integration/pcap.py` | thử `/nsm/suripcap/` hoặc SOC PCAP UI | Chưa xác minh |
+| Cách lấy PCAP programmatic trên bản SO free | `soar/integration/pcap.py` (`SuriPcapProvider`, `pcap_dir`) | `/nsm/suripcap/1/so-pcap.<epoch>` (o+r, cổng SFTP của `soar-reader` đọc được) | **ĐÃ XÁC MINH** 2026-12-18 (đọc + lọc luồng trên VM5); chưa có bundle alert thật kèm PCAP |
 | Nhà cung cấp/model LLM | `config/settings.yaml` | chọn theo mục 12 spec | Groq `openai/gpt-oss-20b` (D39) |
 | Model embedding + vector DB trên VM5 | `soar/rag/semantic.py`, `config/rag_sources.yaml` (`embedding:`) | Đã làm trên máy dev (D45): `paraphrase-multilingual-MiniLM-L12-v2` + FAISS, đo trong `docs/RAG_EVAL.md`. VM5: cài wheel + chép model + `index_dir` ghi được theo `docs/RAG_SEMANTIC.md` §5 | Code xong; gói offline + script cài sẵn (2026-12-18, được phép cài); **VM5 chưa cài vì lab tắt** (đang chạy TF-IDF, `fallback_reason` ghi rõ) |
 | Định dạng Zeek trên SO (JSON với `ts` hay TSV) | `soar/integration/normalize.py` | Xem trực tiếp 1 dòng `/nsm/zeek/logs/current/conn.log` trên SO | **ĐÃ XÁC MINH** (JSON từng dòng, `ts` epoch float, có field mở rộng như `ja4`/`orig_mac_oui`, bỏ TODO) |
@@ -17,6 +17,7 @@ Mỗi `TODO(CONFIRM)` trong code phải có một dòng ở đây.
 | VM5 có `python3.10-venv` (ensurepip) không | `scripts/deploy_vm5.md` bước 3.2 | `python3 -m venv /tmp/t && echo ok` trên VM5 (có đường dự phòng bằng `PYTHONPATH` + wheel pip) |
 | Tài khoản SSH `<USER>` trên VM5 và IP của host Windows trên VMnet10 | `scripts/deploy_vm5.md`, `config/settings.yaml` (protected_assets) | `whoami` trên VM5; `ipconfig` trên host |
 | UC02 chỉ phát hiện chắc chắn qua Suricata sid 2002383; heuristic Zeek phụ không bắt được 2 đợt tấn công thật (độ dài kết nối > 10 s, cửa sổ cố định, không có `ftp.log`) | `soar/integration/heuristics.py` | Quyết định D12; muốn chỉnh thì thử thêm với tấn công và FTP bình thường | Giới hạn đã biết |
+| NAT VMware đổi 192.168.94.0/24 → 192.168.17.0/24 (SO .130, VM5 .131, VIC .132, Kali .129, gw .2); đã thêm vào protected_assets/networks (54ce8d2). Firewall egress VM5 còn dải cũ → `scripts/user_fix_egress_nat.sh` (root, người chạy) | `config/settings.yaml` | `ip a` các VM 2026-12-18 | Đã áp trong repo; VM5 chờ root |
 | IP host VMware trên VMnet10 (đang bảo vệ mặc định `10.10.10.1`) | `config/settings.yaml`, `scripts/soar_contain.sh` | `ipconfig` trên Windows | Chưa xác minh |
 | Ngưỡng policy UC05 (S0 ≥ 100; ≥ 20 trong 10 s) | `config/policies/PCY-CONTAIN-DOS.yaml` | chạy hping3 thật trên lab | Chưa xác minh |
 | Executor SSH tới VIC thật, `shellcheck` cho `soar_contain.sh` | `soar/response/executor.py`, `scripts/` | làm theo `scripts/setup_vic_soar_exec.md` mục 7 | Chưa xác minh |
