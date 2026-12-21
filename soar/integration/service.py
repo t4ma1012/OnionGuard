@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import sqlite3
+from collections import Counter
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -98,6 +100,10 @@ class IntegrationService:
             0,
             int(getattr(getattr(builder, "_settings", None), "zeek_delay_seconds", 0)),
         )
+        cfg = getattr(builder, "_settings", None)
+        self._noise = {r.sid: r.reason for r in getattr(cfg, "noise_suppress", [])}
+        self._lab_net = ipaddress.ip_network(getattr(cfg, "lab_cidr", "10.10.10.0/24"))
+        self.suppressed: Counter[int] = Counter()  # per-SID running count since start (audit has every one)
         self._merge_window = timedelta(
             seconds=int(getattr(getattr(builder, "_settings", None), "alert_merge_window_seconds", 0))
         )
@@ -196,6 +202,26 @@ class IntegrationService:
             await self._queue.put(bundle)
             self._queued_bundle_ids.add(bundle_id)
 
+    def _drop_noise(self, alerts: list[NormalizedAlert]) -> list[NormalizedAlert]:
+        """Exact-SID, lab-internal-only suppression before bundle/LLM/Telegram; every drop is audited."""
+        kept: list[NormalizedAlert] = []
+        for a in alerts:
+            sid = a.original_ref.sid_or_uid
+            reason = self._noise.get(int(sid)) if a.source == "suricata" and sid.isdigit() else None
+            if reason is None or a.src_ip not in self._lab_net or a.dst_ip not in self._lab_net:
+                kept.append(a)
+                continue
+            self.suppressed[int(sid)] += 1
+            self._audit.append(
+                "alert_suppressed",
+                {
+                    "alert_id": a.internal_id, "sid": int(sid), "signature": a.signature, "reason": reason,
+                    "src_ip": str(a.src_ip), "dst_ip": str(a.dst_ip), "dst_port": a.dst_port,
+                    "count_for_sid": self.suppressed[int(sid)],
+                },
+            )
+        return kept
+
     def mark_forwarded(self, bundle_id: str) -> bool:
         """Mark *bundle_id* as forwarded (forwarded=1) so it is not re-queued on restart."""
         with transaction(self._conn):
@@ -224,7 +250,7 @@ class IntegrationService:
     async def run_once(self) -> list[EvidenceBundle]:
         """Poll alerts, defer non-Zeek until zeek_delay_seconds elapses, build bundles, and enqueue."""
         await self._reload_unforwarded_async()
-        alerts = await self._source.poll()
+        alerts = self._drop_noise(await self._source.poll())
         now_dt = self._clock()
         if now_dt.tzinfo is None or now_dt.utcoffset() is None:
             now_dt = now_dt.replace(tzinfo=UTC)

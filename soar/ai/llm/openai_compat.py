@@ -18,6 +18,7 @@ from soar.ai.sanitize import cap, strip_control
 _LOGGER = structlog.get_logger(__name__)
 # 503 back-off as multiples of retry_base_seconds: with the default 2 s that is 2 s, 5 s, 15 s.
 _OVERLOAD_STEPS = (1.0, 2.5, 7.5)
+_MAX_QUOTA_PAUSE = 6 * 3600.0  # honour Retry-After (even a daily-quota one) but never sleep unboundedly
 
 
 class LLMInvalidOutput(LLMUnavailable):
@@ -62,6 +63,7 @@ class OpenAICompatClient:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         cooldown_seconds: float = 0.0,
         clock: Callable[[], float] = time.monotonic,
+        min_interval_seconds: float = 0.0,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._model = model
@@ -72,6 +74,10 @@ class OpenAICompatClient:
         self._retry_base, self._retry_max = retry_base_seconds, retry_max_seconds
         self._sleep = sleep
         self._cooldown, self._clock = cooldown_seconds, clock
+        self._min_interval = min_interval_seconds
+        self._last_start = float("-inf")
+        self._pace_lock = asyncio.Lock()
+        self._quiet_why = "quá tải/quá hạn"
         self._quiet_until = 0.0  # non-zero: the last call gave up on an overload and none has succeeded since
 
     def _retry_after(self, resp: httpx.Response) -> float | None:
@@ -82,10 +88,18 @@ class OpenAICompatClient:
             return None
         return max(wait, 0.0) if wait == wait else None  # NaN is unusable
 
+    def _pause_quota(self, resp: httpx.Response) -> None:
+        """A 429 we will not retry: stay quiet for the server's Retry-After (else the cooldown), never hammer."""
+        wait = self._retry_after(resp)
+        wait = min(wait if wait is not None else self._cooldown, _MAX_QUOTA_PAUSE)
+        if wait > 0:
+            self._quiet_until, self._quiet_why = self._clock() + wait, "hết hạn mức (Retry-After)"
+            _LOGGER.warning("llm_quota_pause", model=self._model, seconds=wait)
+
     def _pause(self) -> None:
         """A call gave up on an overload: let the next alerts go by without waiting for the provider."""
         if self._cooldown > 0:
-            self._quiet_until = self._clock() + self._cooldown
+            self._quiet_until, self._quiet_why = self._clock() + self._cooldown, "quá tải/quá hạn"
             _LOGGER.warning("llm_cooldown", model=self._model, seconds=self._cooldown)
 
     def _wait(self, resp: httpx.Response, overloads: int, limits: int, retries: int) -> float | None:
@@ -130,7 +144,13 @@ class OpenAICompatClient:
 
         left = self._quiet_until - self._clock()
         if left > 0:
-            raise LLMOverloaded(f"tạm nghỉ gọi LLM sau lỗi quá tải/quá hạn, thử lại sau {left:.0f} s")
+            raise LLMOverloaded(f"tạm nghỉ gọi LLM sau lỗi {self._quiet_why}, thử lại sau {left:.0f} s")
+        if self._min_interval > 0:  # pacing: real calls start at least min_interval apart (free-tier TPM)
+            async with self._pace_lock:
+                gap = self._last_start + self._min_interval - self._clock()
+                if gap > 0:
+                    await self._sleep(gap)
+                self._last_start = self._clock()
         retries = 0 if self._quiet_until else self._max_retries  # right after a pause: one probe, no ladder
 
         url = f"{self._base_url}/chat/completions"
@@ -173,6 +193,8 @@ class OpenAICompatClient:
 
         if resp.status_code == 503:
             self._pause()
+        elif resp.status_code == 429:
+            self._pause_quota(resp)
         if resp.status_code >= 400:
             raise self._error(resp, api_key)
         self._quiet_until = 0.0

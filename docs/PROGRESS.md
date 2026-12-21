@@ -1,5 +1,6 @@
 # Tiến độ (mới nhất ở trên)
 ngày giờ | task | ai làm | kết quả | file
+2026-12-21 15:40 | recording-quota-09: chặn nhiễu 2034567/2034635/2034636 trước LLM, giãn nhịp + nghỉ 429, dòng nguồn LLM/luật trên Telegram, docs/QUAY_UC01_UC07_READY.md | Claude Sonnet 5.5 (một mình) | đạt kỹ thuật; hạn mức Groq TPD chưa đủ | docs/QUAY_UC01_UC07_READY.md
 2026-12-21 14:56 | uc01-07-validation: chạy thật 7 UC + đối chứng, thêm 5 heuristic Zeek (port_scan/ftp_xfer/http_sqli/http_post/beacon), UC05 Từ chối OK | Claude Sonnet 5.5 (một mình) | đạt; Groq TPD cạn, SO rule không quản được | docs/UC01_UC07_LAB_VALIDATION.md
 2026-12-21 18:10 | continue-08: NAT treo lại (người restart), bộ cuối LLM vs LLM+RAG hợp lệ 19/20, phiếu cho người sinh trên bộ cuối | Claude Sonnet 5.5 (một mình) | đạt; còn Từ chối/needs_review/UC05/UC01-07 thật và mọi số cần người | data/eval/final-20261221, docs/BAO_CAO_LAB_2026-12-18.md, docs/RUNBOOK_QUAY_USECASE.md
 2026-12-19 02:20 | lt-final-lab-07: ngân sách prompt (UC05 413→4/4), lặp 30 lượt tiêm lệnh, test LIVE có người bấm: Duyệt→chặn→restart→tự gỡ→DRY-RUN | Claude Sonnet 5.5 (một mình) + người dùng bấm Duyệt | đạt; CHẶN: Groq free hết 200k token/ngày nên bộ cuối 5 ca chưa có; Từ chối/needs_review/UC05/UC01-07 thật chưa kiểm | docs/BAO_CAO_LAB_2026-12-18.md, docs/RUNBOOK_QUAY_USECASE.md, soar/ai/prompt.py

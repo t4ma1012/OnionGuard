@@ -61,5 +61,6 @@ def select_llm(
             retry_base_seconds=settings.llm_retry_base_seconds,
             retry_max_seconds=settings.llm_retry_max_seconds,
             cooldown_seconds=settings.llm_overload_cooldown_seconds,
+            min_interval_seconds=settings.llm_min_interval_seconds,
         )
     return LLMChoice(client, True, f"{settings.llm_provider}:{settings.llm_model}")

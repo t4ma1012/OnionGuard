@@ -56,6 +56,13 @@ class InventoryHost(BaseModel):
     lab_ip: IPvAnyAddress
 
 
+class NoiseRule(BaseModel):
+    """One exact Suricata SID that is audited but not triaged when both ends are inside lab_cidr."""
+
+    sid: int = Field(gt=0)
+    reason: str = Field(min_length=3, max_length=200)
+
+
 class Settings(BaseModel):
     """Application settings loaded from YAML and optional SOAR_* env vars."""
 
@@ -88,6 +95,7 @@ class Settings(BaseModel):
     protected_assets: list[IPvAnyAddress] = Field(default_factory=list)
     # Second layer: whole networks that can never contain a block target (defence in depth).
     protected_networks: list[str] = Field(default_factory=list)
+    noise_suppress: list[NoiseRule] = Field(default_factory=list)
     ftp_window_seconds: int = Field(default=60, gt=0)
     ftp_530_threshold: int = Field(default=10, gt=0)
     ftp_conn_threshold: int = Field(default=10, gt=0)
@@ -135,6 +143,7 @@ class Settings(BaseModel):
     llm_retry_base_seconds: float = Field(default=2.0, ge=0.0)
     llm_retry_max_seconds: float = Field(default=30.0, ge=0.0, le=120.0)
     # After a call gives up on 503 or a timeout: skip the LLM (rules answer) for this long, then probe once. 0 = off.
+    llm_min_interval_seconds: float = Field(default=0.0, ge=0.0, le=600.0)  # pacing between real LLM calls
     llm_overload_cooldown_seconds: float = Field(default=0.0, ge=0.0, le=600.0)
     # Alerts of one rule, attacker, victim and port this close to the first one become one bundle. 0 = off.
     alert_merge_window_seconds: int = Field(default=120, ge=0, le=300)

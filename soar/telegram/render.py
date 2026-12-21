@@ -19,6 +19,8 @@ _T: dict[str, dict[str, str]] = {
         "evidence": "Bằng chứng", "missing": "Thiếu", "proposal": "Đề xuất", "no_action": "Không đề xuất hành động",
         "denied": "Policy từ chối", "needs_approval": "cần người duyệt", "triage_failed": "AI triage thất bại",
         "merged": "cảnh báo giống nhau đã gộp",
+        "src_rules": "⚠️ Nguồn phân tích: LUẬT dự phòng (rule-based), KHÔNG phải LLM",
+        "src_llm": "🤖 Nguồn phân tích: LLM",
         "kb": "Tài liệu tham chiếu", "no_kb": "Không có ngữ cảnh KB",
         "endpoint": "ngăn chặn tại máy nạn nhân (endpoint containment, KHÔNG phải chặn ở tầng mạng)",
         "approve": "✅ Duyệt", "reject": "⛔ Từ chối", "view_evidence": "🔍 Bằng chứng", "view_ai": "🧠 Phân tích AI",
@@ -36,6 +38,7 @@ _T: dict[str, dict[str, str]] = {
         "evidence": "Evidence", "missing": "Missing", "proposal": "Proposal", "no_action": "No action proposed",
         "denied": "Policy denied", "needs_approval": "needs human approval", "triage_failed": "AI triage failed",
         "merged": "similar alerts merged",
+        "src_rules": "⚠️ Analysis source: rule-based FALLBACK, NOT the LLM", "src_llm": "🤖 Analysis source: LLM",
         "kb": "References", "no_kb": "No KB context",
         "endpoint": "endpoint-level containment on the victim host (NOT a network block)",
         "approve": "✅ Approve", "reject": "⛔ Reject", "view_evidence": "🔍 View Evidence",
@@ -135,6 +138,8 @@ def alert_message(
         lines.append(text("triage_failed", lang))
     else:
         h, m = triage.attack_hypothesis, triage.attack_hypothesis.mitre_attack
+        rules = triage.confidence.note.startswith("rule-based fallback")
+        lines.append(text("src_rules" if rules else "src_llm", lang))
         lines += [
             f"{h.label} — {text('severity', lang)}: {triage.severity.level.upper()} "
             f"({text('basis', lang)}: {_line(triage.severity.basis, 150)})",

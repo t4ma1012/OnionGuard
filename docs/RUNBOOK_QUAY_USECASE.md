@@ -41,3 +41,6 @@ Quy tắc nút: chỉ UC02/UC05 có thể có nút (khi `action != none` và pol
 3. **Chấm tay (≥ 2 người)**: mỗi người một bản sao `rating/sheet.csv` (đã che nhánh), điền rater + các cột điểm → `import-scores`.
 4. **Giá token**: điền `config/eval/prices.yaml` từ trang giá nhà cung cấp (ghi URL + ngày).
 5. **Bộ dữ liệu cuối** đã có: `data/eval/final-20261221` (19/20 LLM ok, 1 dòng luật do 429, công bố trong báo cáo). Dùng bộ này cho cả 4 mục trên (đã sinh worksheet, labels_template, rating/sheet.csv). `real-20261218` chỉ là bằng chứng từng phần.
+
+
+**2026-12-21 (quota-09):** bản sẵn sàng quay, preflight, thứ tự/thời gian chờ, hạn mức, đảo suppression: `docs/QUAY_UC01_UC07_READY.md` (đọc trước khi quay; hạn mức LLM chưa chắc đủ).

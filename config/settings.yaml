@@ -51,6 +51,13 @@ ftp_530_threshold: 10
 ftp_conn_threshold: 10
 s0_window_seconds: 10
 s0_threshold: 100
+# Nhiễu lab đã ghi nhận (2026-12-21): chỉ khi CẢ HAI đầu nằm trong lab_cidr. Alert vẫn ghi audit
+# `alert_suppressed` (kèm sid/IP/lý do/đếm); log gốc ở SO không đổi. Muốn bật lại: để `noise_suppress: []` và restart.
+# KHÔNG đưa 2018752 (tải .bin) hay 2002383 (FTP brute-force) vào đây.
+noise_suppress:
+  - {sid: 2034567, reason: "ET HUNTING curl UA to dotted quad: mọi curl trong lab"}
+  - {sid: 2034635, reason: "ET INFO Python BaseHTTP ServerBanner: sink/server demo trong lab"}
+  - {sid: 2034636, reason: "ET INFO Python SimpleHTTP ServerBanner: http.server demo trong lab"}
 scan_window_seconds: 30      # UC01: số cổng đích KHÁC NHAU bị từ chối/không đáp trong cửa sổ
 scan_ports_threshold: 20
 zeek_retention_seconds: 86400
@@ -86,4 +93,5 @@ llm_prompt_budget_chars: 15500
 llm_max_retries: 3  # thử lại khi 503 (máy chủ quá tải); 429 (hết hạn mức) tối đa 1 lần nếu có Retry-After ngắn
 # Một lần gọi bỏ cuộc vì 503/quá hạn: nghỉ gọi LLM chừng này giây (cảnh báo trong lúc đó dùng luật ngay),
 # sau đó thử đúng 1 request; còn lỗi thì nghỉ tiếp. 0 = tắt.
+llm_min_interval_seconds: 60  # TPM 8000 của Groq free ≈ 1 alert/45 s; giãn các lần gọi LLM thật
 llm_overload_cooldown_seconds: 45
