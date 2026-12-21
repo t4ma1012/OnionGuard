@@ -18,8 +18,14 @@ Chạy trên Kali (`ssh lab-kali`), nạn nhân VIC `10.10.10.20`. VM5 phải �
 | UC | Lệnh (Kali) | Có alert/Telegram? | Trạng thái |
 |---|---|---|---|
 | UC02 brute-force FTP | `seq -f 'sai%g' 1 40 > /tmp/ftp-sai.txt; hydra -l labuser -P /tmp/ftp-sai.txt -t 4 ftp://10.10.10.20` | Có (Suricata sid 2002383, ~8 alert gộp 1). AI ra `propose_contain_ip` khoảng nửa số lần; có nút khi policy khớp | **Đã chạy thật 5 lần**. Hai bundle đầu không ra nút (AI chọn `none` / bundle heuristic Zeek không có sid → policy từ chối đúng thiết kế). Lúc nào cũng có thể ra tin không nút: báo trước trong video |
-| UC05 DoS | `sudo hping3 -S -p 21 -i u500 -c 16000 10.10.10.20` | Heuristic Zeek `conn_s0` (ngưỡng chưa xác minh) | **Chưa chạy thật trên lab.** Phần LLM đã sửa (bundle ~18.8k ký tự vượt 8000 token/phút → nay rút mẫu, 4/4 gọi thật đạt trên fixture). Nên chạy thử 1 lần không quay |
-| UC01, UC03, UC04, UC06, UC07 | xem `HUONG_DAN_QUAY_USECASE.md` | Chỉ có Telegram nếu Suricata bắn alert; không có heuristic riêng, không có nút | **Chưa chạy trên pipeline này.** Quay SOC Console (Hunt) làm bằng chứng NSM; nói rõ không có alert nào nếu không có |
+| UC05 DoS | Trên VIC: `sudo iptables -I INPUT 1 -i ens38 -s 10.10.10.10 -p tcp --dport 9999 -m comment --comment UC05-TEST -j DROP`; Kali: `sudo hping3 -S -p 9999 -i u500 -c 16000 10.10.10.20`; xong gỡ rule (`-D`). **Không dùng `-p 21`** (Zeek ra RSTO, không phải S0) | Heuristic `conn_s0` (≥100 S0/10 s) | **Đã chạy thật 2026-12-21 07:14Z**: bundle 16 030 phiên, `dos` + `propose_contain_ip`, ACT-20261221-fd4e60a7, bạn bấm Từ chối OK. Alert tới Telegram sau ~10 phút |
+| UC01 quét cổng | `sudo nmap -sS -p 1-1024 -T4 --max-retries 1 10.10.10.20` | Heuristic `port_scan` (≥20 cổng khác nhau bị REJ/S0/RSTO trong 30 s); SO không có rule | **PASS 2026-12-21** (`recon`, không nút), tới Telegram ~10 phút |
+| UC03 lạm dụng FTP | tài khoản FTP hợp lệ tạm, 2 STOR + 3 RETR | Heuristic `ftp_xfer` (≥3 transfer 2xx/60 s) | **PASS** (`ftp-abuse`, không nút), ~11 phút |
+| UC04 SQLi | DVWA `UNION SELECT` bằng curl (xem `UC01_UC07_LAB_VALIDATION.md`) | Heuristic `http_sqli` (ET không bắt) | **PASS** (`sqli`, không nút), ~11 phút |
+| UC06 POST exfil | Kali sink 8080 + 3 POST 4 KB từ VIC | Heuristic `http_post` (≥3 POST ≥1 KB/60 s) + ET INFO banner (nhiễu) | **PASS**, AI `unknown` (cần PCAP), không nút, ~11 phút |
+| UC07 beacon | Kali http.server 8000 + 8–10 curl cách 20 s từ VIC | Heuristic `beacon` + ET 2018752 | **PASS**, `c2` khi LLM sống, không nút, ~14–16 phút |
+
+Mọi `curl` bắn thêm `ET HUNTING curl User-Agent to Dotted Quad` và python http.server bắn banner ET: nhiều tin Telegram nhiễu + 429 Groq. Chạy UC cách nhau ≥3 phút, bật hạn mức LLM trước. Chi tiết, lệnh, đối chứng: `docs/UC01_UC07_LAB_VALIDATION.md`.
 
 Quy tắc nút: chỉ UC02/UC05 có thể có nút (khi `action != none` và policy khớp). Người bấm Duyệt luôn là bạn; hạn duyệt 15 phút; **báo trước giờ bấm** (tin tới trễ ~6–8 phút sau traffic).
 

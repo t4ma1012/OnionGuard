@@ -51,6 +51,8 @@ ftp_530_threshold: 10
 ftp_conn_threshold: 10
 s0_window_seconds: 10
 s0_threshold: 100
+scan_window_seconds: 30      # UC01: số cổng đích KHÁC NHAU bị từ chối/không đáp trong cửa sổ
+scan_ports_threshold: 20
 zeek_retention_seconds: 86400
 dedup_retention_seconds: 86400
 transport_max_retries: 3

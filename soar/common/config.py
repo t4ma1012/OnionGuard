@@ -93,6 +93,8 @@ class Settings(BaseModel):
     ftp_conn_threshold: int = Field(default=10, gt=0)
     s0_window_seconds: int = Field(default=10, gt=0)
     s0_threshold: int = Field(default=100, gt=0)
+    scan_window_seconds: int = Field(default=30, gt=0)
+    scan_ports_threshold: int = Field(default=20, gt=0)
     zeek_retention_seconds: int = Field(default=86400, gt=0)
     dedup_retention_seconds: int = Field(default=86400, gt=0)
     transport_max_retries: int = Field(default=3, ge=0)

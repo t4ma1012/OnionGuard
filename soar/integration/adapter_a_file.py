@@ -140,6 +140,8 @@ class FileEveZeekAdapter(IAlertSource):
                 ftp_conn_threshold=settings.ftp_conn_threshold,
                 s0_window_seconds=settings.s0_window_seconds,
                 s0_threshold=settings.s0_threshold,
+                scan_window_seconds=settings.scan_window_seconds,
+                scan_ports_threshold=settings.scan_ports_threshold,
                 late_window_seconds=settings.late_window_seconds,
                 dlq=dlq,
             )

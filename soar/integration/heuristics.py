@@ -1,15 +1,19 @@
-"""Zeek-based windowed heuristics (UC02 FTP 530 burst and UC05 S0 SYN flood)."""
+"""Zeek-based windowed heuristics (UC01 port scan, UC02 FTP 530 burst, UC03 FTP transfers, UC04 SQLi URI,
+UC05 S0 SYN flood, UC06 repeated large POSTs, UC07 periodic beacon)."""
 
 from __future__ import annotations
 
 import ipaddress
 import math
+import re
 import sqlite3
+import statistics
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote_plus
 
 from pydantic import ValidationError
 
@@ -43,6 +47,45 @@ CREATE TABLE IF NOT EXISTS heuristic_windows (
 )
 """
 
+_PORTS_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS heuristic_ports (
+    rule TEXT NOT NULL,
+    orig_h TEXT NOT NULL,
+    resp_h TEXT NOT NULL,
+    window_start INTEGER NOT NULL,
+    resp_p INTEGER NOT NULL,
+    PRIMARY KEY (rule, orig_h, resp_h, window_start, resp_p)
+)
+"""
+
+_BEACON_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS heuristic_beacon (
+    orig_h TEXT NOT NULL,
+    resp_h TEXT NOT NULL,
+    resp_p INTEGER NOT NULL,
+    ts REAL NOT NULL,
+    uid TEXT NOT NULL,
+    PRIMARY KEY (orig_h, resp_h, resp_p, ts)
+)
+"""
+
+_RULE_FTP_XFER = "ftp_xfer"
+_RULE_HTTP_SQLI = "http_sqli"
+_RULE_HTTP_POST = "http_post"
+_RULE_BEACON = "beacon"
+_FTP_XFER_CMDS = frozenset({"STOR", "RETR", "APPE", "DELE"})
+# Classic injection shapes only; a bare "select" or quote in a benign query string must not match.
+_SQLI_RE = re.compile(
+    r"union\s+(all\s+)?select|\bor\s+['\"]?1['\"]?\s*=\s*['\"]?1|information_schema|sleep\s*\(\s*\d|;\s*drop\s+table",
+    re.IGNORECASE,
+)
+_BEACON_MIN_EVENTS = 6
+_BEACON_MAX_BODY = 2048
+_BEACON_MIN_INTERVAL = 5.0
+_BEACON_MAX_CV = 0.2
+_RULE_PORT_SCAN = "port_scan"
+# Refused/unanswered/aborted attempts; completed sessions (SF) never count towards a scan.
+_SCAN_STATES = frozenset({"REJ", "S0", "RSTO", "RSTOS0"})
 _RULE_FTP_530 = "ftp_530"
 _RULE_FTP_CONN = "ftp_conn"
 _RULE_CONN_S0 = "conn_s0"
@@ -51,6 +94,11 @@ _RULE_TO_LOG: dict[str, str] = {
     _RULE_FTP_530: "ftp",
     _RULE_FTP_CONN: "conn",
     _RULE_CONN_S0: "conn",
+    _RULE_PORT_SCAN: "conn",
+    _RULE_FTP_XFER: "ftp",
+    _RULE_HTTP_SQLI: "http",
+    _RULE_HTTP_POST: "http",
+    _RULE_BEACON: "conn",
 }
 
 
@@ -114,6 +162,12 @@ class ZeekHeuristics:
         late_window_seconds: int = 120,
         dlq: DeadLetterQueue | None = None,
         ftp_conn_threshold: int = 10,
+        scan_window_seconds: int = 30,
+        scan_ports_threshold: int = 20,
+        ftp_xfer_threshold: int = 3,
+        post_min_bytes: int = 1024,
+        post_threshold: int = 3,
+        beacon_window_seconds: int = 600,
     ) -> None:
         if isinstance(db, sqlite3.Connection):
             self._conn = db
@@ -126,11 +180,19 @@ class ZeekHeuristics:
         self._ftp_conn_threshold = ftp_conn_threshold
         self._s0_window_seconds = s0_window_seconds
         self._s0_threshold = s0_threshold
+        self._scan_window_seconds = scan_window_seconds
+        self._scan_ports_threshold = scan_ports_threshold
+        self._ftp_xfer_threshold = ftp_xfer_threshold
+        self._post_min_bytes = post_min_bytes
+        self._post_threshold = post_threshold
+        self._beacon_window_seconds = beacon_window_seconds
         self._late_window_seconds = late_window_seconds
         self._dlq = dlq
         with _maybe_transaction(self._conn):
             self._conn.execute(_STATE_SCHEMA_SQL)
             self._conn.execute(_WINDOWS_SCHEMA_SQL)
+            self._conn.execute(_PORTS_SCHEMA_SQL)
+            self._conn.execute(_BEACON_SCHEMA_SQL)
 
     @property
     def conn(self) -> sqlite3.Connection:
@@ -260,7 +322,28 @@ class ZeekHeuristics:
                     uid,
                     self._ftp_window_seconds,
                 )
+            if log_name == "ftp" and str(rec.get("command", "")).upper() in _FTP_XFER_CMDS:
+                code = _as_int(rec.get("reply_code"))
+                if code is not None and 200 <= code < 300:  # completed transfer / delete only
+                    self._increment_window(
+                        _RULE_FTP_XFER, orig_ip, resp_ip, resp_p, ts, uid, self._ftp_window_seconds
+                    )
+            if log_name == "http":
+                if _SQLI_RE.search(unquote_plus(str(rec.get("uri") or ""))):
+                    self._increment_window(
+                        _RULE_HTTP_SQLI, orig_ip, resp_ip, resp_p, ts, uid, self._ftp_window_seconds
+                    )
+                body = _as_int(rec.get("request_body_len")) or 0
+                if str(rec.get("method", "")).upper() == "POST" and body >= self._post_min_bytes:
+                    self._increment_window(
+                        _RULE_HTTP_POST, orig_ip, resp_ip, resp_p, ts, uid, self._ftp_window_seconds
+                    )
             if log_name == "conn":
+                if rec.get("conn_state") == "SF" and (_as_int(rec.get("orig_bytes")) or 0) <= _BEACON_MAX_BODY:
+                    self._conn.execute(
+                        "INSERT OR IGNORE INTO heuristic_beacon VALUES (?, ?, ?, ?, ?)",
+                        (orig_ip, resp_ip, resp_p, ts, uid),
+                    )
                 if rec.get("conn_state") == "S0":
                     self._increment_window(
                         _RULE_CONN_S0,
@@ -271,6 +354,16 @@ class ZeekHeuristics:
                         uid,
                         self._s0_window_seconds,
                     )
+                if rec.get("conn_state") in _SCAN_STATES:
+                    win = int(math.floor(ts / self._scan_window_seconds) * self._scan_window_seconds)
+                    new_port = self._conn.execute(
+                        "INSERT OR IGNORE INTO heuristic_ports VALUES (?, ?, ?, ?, ?)",
+                        (_RULE_PORT_SCAN, orig_ip, resp_ip, win, resp_p),
+                    ).rowcount
+                    if new_port:  # count distinct destination ports, not packets
+                        self._increment_window(
+                            _RULE_PORT_SCAN, orig_ip, resp_ip, 0, ts, uid, self._scan_window_seconds
+                        )
                 dur = _as_float(rec.get("duration"))
                 if resp_p == 21 and (dur is None or dur <= _SHORT_FTP_MAX_DURATION_SECONDS):
                     self._increment_window(
@@ -283,6 +376,51 @@ class ZeekHeuristics:
                         self._ftp_window_seconds,
                     )
 
+    def _detect_beacons(self, effective_now: float) -> None:
+        """Turn quiet, regular low-volume series into a closed-later beacon window (once per series)."""
+        quiet_before = effective_now - self._late_window_seconds
+        cutoff = effective_now - 2 * self._beacon_window_seconds
+        self._conn.execute("DELETE FROM heuristic_beacon WHERE ts < ?", (cutoff,))
+        keys = self._conn.execute(
+            "SELECT orig_h, resp_h, resp_p FROM heuristic_beacon "
+            "GROUP BY 1, 2, 3 HAVING COUNT(*) >= ? AND MAX(ts) <= ?",
+            (_BEACON_MIN_EVENTS, quiet_before),
+        ).fetchall()
+        for k in keys:
+            last = float(
+                self._conn.execute(
+                    "SELECT MAX(ts) FROM heuristic_beacon WHERE orig_h = ? AND resp_h = ? AND resp_p = ?",
+                    (k["orig_h"], k["resp_h"], k["resp_p"]),
+                ).fetchone()[0]
+            )
+            rows = self._conn.execute(
+                "SELECT ts, uid FROM heuristic_beacon "
+                "WHERE orig_h = ? AND resp_h = ? AND resp_p = ? AND ts >= ? ORDER BY ts",
+                (k["orig_h"], k["resp_h"], k["resp_p"], last - self._beacon_window_seconds),
+            ).fetchall()
+            times = [float(r["ts"]) for r in rows]
+            gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
+            if len(times) < _BEACON_MIN_EVENTS:
+                continue
+            mean = statistics.fmean(gaps)
+            if mean < _BEACON_MIN_INTERVAL or statistics.pstdev(gaps) / mean > _BEACON_MAX_CV:
+                continue
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO heuristic_windows
+                    (rule, orig_h, resp_h, resp_p, window_start, window_end,
+                     count, first_uid, first_ts, last_ts, closed)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                """,
+                (_RULE_BEACON, k["orig_h"], k["resp_h"], k["resp_p"], int(times[0]), int(last) + 1,
+                 len(times), str(rows[0]["uid"]), times[0], last),
+            )
+            # consume the series so purging/late flushes can never re-detect a shorter tail of it
+            self._conn.execute(
+                "DELETE FROM heuristic_beacon WHERE orig_h = ? AND resp_h = ? AND resp_p = ? AND ts <= ?",
+                (k["orig_h"], k["resp_h"], k["resp_p"], last),
+            )
+
     def flush_closed(self, now: datetime | float | None = None) -> list[NormalizedAlert]:
         """Close windows past per-log watermark or wall-clock *now* + late_window_seconds."""
         now_epoch = datetime.now(UTC).timestamp() if now is None else _to_epoch(now)
@@ -294,6 +432,8 @@ class ZeekHeuristics:
             watermarks: dict[str, float] = {
                 str(r["name"]): float(r["value"]) for r in wm_rows
             }
+            conn_wm = watermarks.get("watermark:conn")
+            self._detect_beacons(max(now_epoch, conn_wm) if conn_wm is not None else now_epoch)
 
             rows = self._conn.execute(
                 """
@@ -343,6 +483,26 @@ class ZeekHeuristics:
                     signature = "SOAR zeek-heuristic: SYN flood (S0) single source"
                     log_file = "conn.log"
                     sid_or_uid = f"heuristic:conn_s0:{first_uid}"
+                elif rule == _RULE_PORT_SCAN and count >= self._scan_ports_threshold:
+                    signature = "SOAR zeek-heuristic: TCP port scan (many distinct ports refused/unanswered)"
+                    log_file = "conn.log"
+                    sid_or_uid = f"heuristic:port_scan:{first_uid}"
+                elif rule == _RULE_FTP_XFER and count >= self._ftp_xfer_threshold:
+                    signature = "SOAR zeek-heuristic: repeated FTP file transfers (STOR/RETR/DELE) in one window"
+                    log_file = "ftp.log"
+                    sid_or_uid = f"heuristic:ftp_xfer:{first_uid}"
+                elif rule == _RULE_HTTP_SQLI and count >= 1:
+                    signature = "SOAR zeek-heuristic: SQL injection pattern in HTTP request URI"
+                    log_file = "http.log"
+                    sid_or_uid = f"heuristic:http_sqli:{first_uid}"
+                elif rule == _RULE_HTTP_POST and count >= self._post_threshold:
+                    signature = "SOAR zeek-heuristic: repeated large HTTP POST uploads to one destination"
+                    log_file = "http.log"
+                    sid_or_uid = f"heuristic:http_post:{first_uid}"
+                elif rule == _RULE_BEACON:
+                    signature = "SOAR zeek-heuristic: periodic low-volume beaconing to one destination"
+                    log_file = "conn.log"
+                    sid_or_uid = f"heuristic:beacon:{first_uid}"
                 else:
                     continue
 
@@ -367,7 +527,7 @@ class ZeekHeuristics:
                             "src_ip": orig_h,
                             "dst_ip": resp_h,
                             "src_port": None,
-                            "dst_port": resp_p,
+                            "dst_port": None if rule == _RULE_PORT_SCAN else resp_p,
                             "protocol": "tcp",
                             "signature": signature,
                             "severity_raw": None,
@@ -377,7 +537,7 @@ class ZeekHeuristics:
                             "flow_id": None,
                             "attacker_ip": orig_h,
                             "victim_ip": resp_h,
-                            "victim_port": resp_p,
+                            "victim_port": None if rule == _RULE_PORT_SCAN else resp_p,
                             "direction_basis": "zeek_conn_orig_h",
                         }
                     )
