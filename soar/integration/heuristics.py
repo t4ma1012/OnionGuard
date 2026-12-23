@@ -400,11 +400,14 @@ class ZeekHeuristics:
             ).fetchall()
             times = [float(r["ts"]) for r in rows]
             gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
-            if len(times) < _BEACON_MIN_EVENTS:
+            # longest regular tail: a payload download or a manual check before the loop must not hide it
+            for start in range(len(times) - _BEACON_MIN_EVENTS + 1):
+                mean = statistics.fmean(gaps[start:])
+                if mean >= _BEACON_MIN_INTERVAL and statistics.pstdev(gaps[start:]) / mean <= _BEACON_MAX_CV:
+                    break
+            else:
                 continue
-            mean = statistics.fmean(gaps)
-            if mean < _BEACON_MIN_INTERVAL or statistics.pstdev(gaps) / mean > _BEACON_MAX_CV:
-                continue
+            rows, times = rows[start:], times[start:]
             self._conn.execute(
                 """
                 INSERT OR IGNORE INTO heuristic_windows

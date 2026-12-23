@@ -132,3 +132,13 @@ async def test_beacon_bundle_covers_the_whole_series_not_just_60s_after_the_firs
     assert summary.count_total == 10
     assert isinstance(summary.data, dict) and summary.data["start_offsets_s"] == [20.0 * i for i in range(10)]
     assert not [i for i in bundle.evidence_items if i.type == "zeek_conn_log"]  # would read as S0 flood evidence
+
+
+def test_beacon_is_found_after_an_off_rhythm_download_to_the_same_port() -> None:
+    h = ZeekHeuristics(sqlite3.connect(":memory:", isolation_level=None), late_window_seconds=120)
+    h.conn.row_factory = sqlite3.Row
+    for i, t in enumerate([0.0] + [90.0 + 20 * n for n in range(10)]):  # .bin download, then the beacon
+        h.add_record(_conn(i, 8000, "SF", ts=t))
+    [alert] = h.flush_closed(now=T0 + 270 + 130)
+    assert alert.original_ref.sid_or_uid == "heuristic:beacon:C1" and '"count":10' in alert.raw_excerpt
+    assert h.flush_closed(now=T0 + 5000) == []
