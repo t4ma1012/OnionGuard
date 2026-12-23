@@ -148,6 +148,8 @@ class IntegrationService:
     def _persist_pending(self, alerts: Sequence[NormalizedAlert]) -> None:
         """Durably queue *alerts* (idempotent). The caller holds the transaction."""
         for alert in alerts:
+            if self._noise_reason(alert) is not None:
+                continue  # never queued; run_once audits it from the list poll() returns
             delay = 0 if alert.source == "zeek" else self._zeek_delay_seconds
             self._conn.execute(
                 """
@@ -202,15 +204,21 @@ class IntegrationService:
             await self._queue.put(bundle)
             self._queued_bundle_ids.add(bundle_id)
 
+    def _noise_reason(self, a: NormalizedAlert) -> str | None:
+        """Why *a* is suppressed: exact Suricata SID with both ends inside the lab; else None."""
+        sid = a.original_ref.sid_or_uid
+        reason = self._noise.get(int(sid)) if a.source == "suricata" and sid.isdigit() else None
+        return reason if a.src_ip in self._lab_net and a.dst_ip in self._lab_net else None
+
     def _drop_noise(self, alerts: list[NormalizedAlert]) -> list[NormalizedAlert]:
         """Exact-SID, lab-internal-only suppression before bundle/LLM/Telegram; every drop is audited."""
         kept: list[NormalizedAlert] = []
         for a in alerts:
-            sid = a.original_ref.sid_or_uid
-            reason = self._noise.get(int(sid)) if a.source == "suricata" and sid.isdigit() else None
-            if reason is None or a.src_ip not in self._lab_net or a.dst_ip not in self._lab_net:
+            reason = self._noise_reason(a)
+            if reason is None:
                 kept.append(a)
                 continue
+            sid = a.original_ref.sid_or_uid
             self.suppressed[int(sid)] += 1
             self._audit.append(
                 "alert_suppressed",

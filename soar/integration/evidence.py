@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import base64
 import hmac
+import json
 import posixpath
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Literal
 from uuid import uuid4
 
+from soar.common.compat import UTC
 from soar.common.config import Settings
 from soar.common.crypto import canonical_json, hmac_sha256_hex, hmac_verify, sha256_hex
 from soar.common.models import (
@@ -34,6 +36,16 @@ def _is_s0_heuristic(alert: NormalizedAlert) -> bool:
         alert.source == "zeek"
         and alert.original_ref.sid_or_uid.startswith("heuristic:conn_s0:")
     )
+
+
+def _heuristic_window_end(alert: NormalizedAlert) -> datetime | None:
+    """End of the series a Zeek heuristic fired on; only our own excerpts are trusted to say so."""
+    if alert.source != "zeek" or not alert.original_ref.sid_or_uid.startswith("heuristic:"):
+        return None
+    try:
+        return datetime.fromtimestamp(float(json.loads(alert.raw_excerpt)["window_end"]), tz=UTC)
+    except (ValueError, TypeError, KeyError, OverflowError, OSError):
+        return None
 
 
 def _mark_size_cap_note(item: EvidenceItem) -> None:
@@ -359,7 +371,11 @@ class EvidenceBuilder:
     async def build(self, alert: NormalizedAlert, repeats: Sequence[NormalizedAlert] = ()) -> EvidenceBundle:
         """Collect evidence around *alert* (and later *repeats* of it), correlate, cap the size, and sign."""
         bundle_id = f"ev-bundle-{uuid4()}"
-        last_seen = max(a.event_time for a in (alert, *repeats))
+        # a beacon series can last far longer than evidence_after_seconds after its first connection
+        last_seen = max(
+            [a.event_time for a in (alert, *repeats)]
+            + [end for a in (alert, *repeats) if (end := _heuristic_window_end(a)) is not None]
+        )
         t_from = alert.event_time - timedelta(seconds=self._settings.evidence_before_seconds)
         t_to = last_seen + timedelta(seconds=self._settings.evidence_after_seconds)
         max_items = self._settings.evidence_max_items_per_type
@@ -449,17 +465,22 @@ class EvidenceBuilder:
             for row in conn_rows:
                 state = str(row.get("conn_state") or "UNKNOWN")
                 conn_states[state] = conn_states.get(state, 0) + 1
+            summary: dict[str, Any] = {
+                "orig_h": attacker_ip,
+                "resp_h": victim_ip,
+                "resp_p": victim_port,
+                "sessions": conn_total,
+                "conn_states": conn_states,
+            }
+            if alert.original_ref.sid_or_uid.startswith("heuristic:beacon:"):
+                # the periodicity itself is the evidence: seconds since the first connection
+                stamps = sorted(float(row["ts"]) for row in conn_rows)
+                summary["start_offsets_s"] = [round(t - stamps[0], 1) for t in stamps[:max_items]]
             items.append(
                 EvidenceItem(
                     item_id=next_id(),
                     type="zeek_conn_summary",
-                    data={
-                        "orig_h": attacker_ip,
-                        "resp_h": victim_ip,
-                        "resp_p": victim_port,
-                        "sessions": conn_total,
-                        "conn_states": conn_states,
-                    },
+                    data=summary,
                     count_total=conn_total,
                     truncated=conn_total > len(conn_rows),
                     available=True,

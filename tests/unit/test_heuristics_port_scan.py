@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 from typing import Any
 
+from soar.integration.evidence import EvidenceBuilder
 from soar.integration.heuristics import ZeekHeuristics
+from soar.integration.pcap import NoPcapProvider
+from soar.integration.zeek_store import ZeekStore
+from tests.unit.test_service import _make_settings
 
 T0 = 1_800_000_000.0
 
@@ -109,3 +114,21 @@ def test_uc07_beacon_alerts_once_across_later_flushes() -> None:
     for later in (400, 500, 900, 1500, 2500):  # purge cutoff moves past the early events
         n += len([a for a in h.flush_closed(now=T0 + later) if "beacon" in a.original_ref.sid_or_uid])
     assert n == 1
+
+
+async def test_beacon_bundle_covers_the_whole_series_not_just_60s_after_the_first(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path / "nsm", tmp_path / "work")
+    store = ZeekStore(tmp_path / "zeek.db")
+    h = ZeekHeuristics(tmp_path / "h.db", late_window_seconds=120)
+    for i in range(10):
+        rec = {"log": "conn", "ts": 1_800_000_000.0 + 20 * i, "uid": f"C{i}", "id.orig_h": "10.10.10.20",
+               "id.resp_h": "10.10.10.10", "id.resp_p": 8000, "conn_state": "SF", "orig_bytes": 100}
+        store.add(rec)
+        h.add_record(rec)
+    [alert] = h.flush_closed(now=1_800_000_000.0 + 180 + 300)
+    builder = EvidenceBuilder(settings, store, NoPcapProvider(), b"k" * 32)
+    bundle = await builder.build(alert)
+    [summary] = [i for i in bundle.evidence_items if i.type == "zeek_conn_summary"]
+    assert summary.count_total == 10
+    assert isinstance(summary.data, dict) and summary.data["start_offsets_s"] == [20.0 * i for i in range(10)]
+    assert not [i for i in bundle.evidence_items if i.type == "zeek_conn_log"]  # would read as S0 flood evidence

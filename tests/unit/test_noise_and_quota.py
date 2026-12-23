@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from datetime import timedelta
 from pathlib import Path
 
@@ -10,9 +12,20 @@ import pytest
 
 from soar.ai.llm.base import LLMOverloaded, LLMRateLimited
 from soar.ai.llm.openai_compat import OpenAICompatClient
+from soar.common.audit import AuditLog
 from soar.common.config import NoiseRule
 from soar.common.models import NormalizedAlert, OriginalRef
+from soar.integration.adapter_a_file import FileEveZeekAdapter
+from soar.integration.checkpoint import CheckpointStore
+from soar.integration.dedup import DedupStore
+from soar.integration.dlq import DeadLetterQueue
+from soar.integration.evidence import EvidenceBuilder
+from soar.integration.pcap import NoPcapProvider
+from soar.integration.service import IntegrationService
+from soar.integration.transport import LocalFileTransport
+from soar.integration.zeek_store import ZeekStore
 from tests.unit.test_alert_merge import BASE, KALI, VIC, Rig, alert
+from tests.unit.test_service import _TEST_KEY, _make_settings
 
 NOISE = [NoiseRule(sid=2034567, reason="curl"), NoiseRule(sid=2034635, reason="banner"),
          NoiseRule(sid=2034636, reason="banner")]
@@ -48,6 +61,35 @@ async def test_noise_suppressed_only_exact_sid_inside_lab_and_audited(tmp_path: 
     assert [e["count_for_sid"] for e in sup if e["sid"] == 2034567] == [1, 2]
     assert sup[0]["reason"] == "curl" and sup[0]["src_ip"] == VIC and sup[0]["signature"]
     assert rig.service.pending_count() == len(keep)  # nothing else was dropped
+
+
+async def test_noise_never_queued_through_the_real_adapter_sharing_the_db(tmp_path: Path) -> None:
+    """Regression: on_commit stored noise in pending_alerts before it was filtered (the app.py wiring)."""
+    nsm = tmp_path / "nsm"
+    (nsm / "suricata").mkdir(parents=True)
+    (nsm / "zeek" / "logs" / "current").mkdir(parents=True)
+    lines = [
+        {"timestamp": BASE.isoformat(), "event_type": "alert", "flow_id": i, "src_ip": KALI, "src_port": 40000 + i,
+         "dest_ip": VIC, "dest_port": 80, "proto": "TCP",
+         "alert": {"signature_id": sid, "signature": f"sig {sid}", "severity": 2}}
+        for i, sid in enumerate((2034567, 2018752))
+    ]
+    (nsm / "suricata" / "eve-2026-12-03.json").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    settings = _make_settings(nsm, tmp_path / "work").model_copy(update={"noise_suppress": NOISE})
+    ckpt = CheckpointStore(settings.checkpoint_db)
+    zeek = ZeekStore(ckpt.conn)
+    audit = AuditLog(settings.audit_path)
+    adapter = FileEveZeekAdapter(settings, LocalFileTransport(), ckpt, DedupStore(ckpt.conn), zeek,
+                                 DeadLetterQueue(settings.dlq_path), audit)
+    service = IntegrationService(adapter, EvidenceBuilder(settings, zeek, NoPcapProvider(), _TEST_KEY), audit,
+                                 asyncio.Queue(), db=ckpt.conn, clock=lambda: BASE + timedelta(seconds=600))
+    try:
+        [bundle] = await service.run_once()
+        assert bundle.alert.original_ref.sid_or_uid == "2018752"
+        assert service.pending_count() == 0 and service.suppressed == {2034567: 1}
+    finally:
+        await adapter.close()
+        ckpt.close()
 
 
 async def test_suppression_off_by_default(tmp_path: Path) -> None:
