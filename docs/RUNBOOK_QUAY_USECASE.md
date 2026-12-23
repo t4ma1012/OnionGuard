@@ -1,5 +1,7 @@
 # Runbook quay use case (lập 2026-12-19) — đã kiểm vs chưa kiểm
 
+> **Đã thay thế (2026-12-24):** dùng `docs/FINAL_RECORDING_READINESS.md`. Bản chặn nhiễu mô tả trước ngày này không có tác dụng trên VM5 (sửa ở `2a0dcec`).
+
 Lệnh chi tiết từng UC: `docs/HUONG_DAN_QUAY_USECASE.md`. File này chỉ ghi **trạng thái thật** và điều kiện trước khi quay.
 Chạy trên Kali (`ssh lab-kali`), nạn nhân VIC `10.10.10.20`. VM5 phải ở **DRY-RUN** khi quay (trừ khi quay cảnh chặn thật, xem UC02).
 

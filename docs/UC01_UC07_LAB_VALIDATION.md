@@ -81,3 +81,7 @@ Giới hạn còn lại: cửa sổ bằng chứng là `evidence_after_seconds: 
 VM5 `soar-app` active, `executor_live:false`, không drop-in. VIC: 0 rule `SOAR-ACT`/`UC05-TEST`, tài khoản `uc03tmp` đã xoá, vsftpd/DVWA giữ nguyên. Kali: không còn tiến trình 8000/8080, không còn `/tmp/uc0*`, `/tmp/ftp-sai.txt`.
 Groq TPD đã cạn lúc ~07:50Z: muốn quay có LLM thật phải đợi reset (kiểm tra bằng 1 request) — đừng chạy thêm đánh giá/alert dồn trước giờ quay.
 Chưa chạy trong đợt này: nút ↩️ Gỡ chặn / 🧹 Đã xử lý LIVE; UC05 LIVE; nhãn/điểm người chấm.
+
+## Sau đợt này (2026-12-24)
+
+Sửa: chặn nhiễu trước LLM (trước đó không có tác dụng), beacon sau lần tải lệch nhịp, cửa sổ bằng chứng beacon, thêm `files.log`. Chưa chạy lại 7 UC. Chi tiết: `FINAL_RECORDING_READINESS.md`.

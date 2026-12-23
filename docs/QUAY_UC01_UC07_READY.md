@@ -1,5 +1,7 @@
 # Sẵn sàng quay UC01–UC07 (cập nhật 2026-12-21)
 
+> **Đã thay thế (2026-12-24):** dùng `docs/FINAL_RECORDING_READINESS.md`. Bản chặn nhiễu mô tả trước ngày này không có tác dụng trên VM5 (sửa ở `2a0dcec`).
+
 **Kết luận trung thực:** phần kỹ thuật đã triển khai và kiểm bằng test tổng hợp; **hạn mức LLM chưa đủ để quay ngay** (Groq token/ngày gần cạn, xem §4). Đừng bắt đầu quay có AI thật trước giờ ở §4.
 
 ## 1. Đã đổi để bớt nhiễu / tiết kiệm hạn mức (đều cấu hình được, không đụng SO)
