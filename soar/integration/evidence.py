@@ -29,6 +29,11 @@ from soar.integration.zeek_store import ZeekStore
 _CONN_SUMMARY_LIMIT = 10_000
 _DUMMY_DIGEST = "0" * 64
 _HTTP_PORTS = frozenset({80, 443, 8080})
+# files.log metadata and hashes only (spec UC03/UC07); SO hashes MD5/SHA1, file bytes are never read
+_FILE_FIELDS = (
+    "ts", "uid", "fuid", "id.orig_h", "id.resp_h", "id.resp_p", "source", "filename", "mime_type",
+    "seen_bytes", "total_bytes", "md5", "sha1", "sha256",
+)
 
 
 def _is_s0_heuristic(alert: NormalizedAlert) -> bool:
@@ -581,6 +586,30 @@ class EvidenceBuilder:
                         truncated=http_total > len(http_rows),
                         available=True,
                         provenance=http_prov,
+                    )
+                )
+
+        # File metadata for the pair, either way round: a victim downloading from the attacker is a UC07 case
+        if direction_ok:
+            assert attacker_ip is not None and victim_ip is not None
+            file_rows: list[dict[str, Any]] = []
+            file_total = 0
+            for orig, resp in ((attacker_ip, victim_ip), (victim_ip, attacker_ip)):
+                rows, total = self._zeek_store.query(
+                    "files", orig_h=orig, resp_h=resp, t_from=t_from, t_to=t_to, limit=max_items
+                )
+                file_rows += rows
+                file_total += total
+            if file_total:
+                items.append(
+                    EvidenceItem(
+                        item_id=next_id(),
+                        type="zeek_files_log",
+                        data=[{k: r[k] for k in _FILE_FIELDS if k in r} for r in file_rows[:max_items]],
+                        count_total=file_total,
+                        truncated=file_total > min(len(file_rows), max_items),
+                        available=True,
+                        provenance=Provenance(source="zeek", path=self._zeek_path("files.log"), adapter="A"),
                     )
                 )
 

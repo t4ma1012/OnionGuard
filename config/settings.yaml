@@ -10,6 +10,7 @@ zeek_logs:
   - conn.log
   - ftp.log
   - http.log
+  - files.log
   - dns.log
   - notice.log
 checkpoint_db: "data/soar.db"

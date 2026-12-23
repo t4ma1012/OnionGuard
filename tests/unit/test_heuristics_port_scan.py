@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from soar.common.compat import UTC
+from soar.common.models import NormalizedAlert, OriginalRef
 from soar.integration.evidence import EvidenceBuilder
 from soar.integration.heuristics import ZeekHeuristics
 from soar.integration.pcap import NoPcapProvider
@@ -142,3 +145,22 @@ def test_beacon_is_found_after_an_off_rhythm_download_to_the_same_port() -> None
     [alert] = h.flush_closed(now=T0 + 270 + 130)
     assert alert.original_ref.sid_or_uid == "heuristic:beacon:C1" and '"count":10' in alert.raw_excerpt
     assert h.flush_closed(now=T0 + 5000) == []
+
+
+async def test_file_hashes_reach_the_bundle_even_when_the_victim_is_the_downloader(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path / "nsm", tmp_path / "work")
+    store = ZeekStore(tmp_path / "zeek.db")
+    base = 1_800_000_000.0
+    for orig, resp, md5 in (("10.10.10.20", "10.10.10.10", "a" * 32), ("10.10.10.30", "10.10.10.10", "b" * 32)):
+        store.add({"log": "files", "ts": base + 1, "uid": "C1", "fuid": "F1", "id.orig_h": orig, "id.resp_h": resp,
+                   "id.resp_p": 8000, "md5": md5, "mime_type": "application/octet-stream", "analyzers": ["MD5"]})
+    alert = NormalizedAlert(
+        internal_id="evt-f", source="suricata", original_ref=OriginalRef(sid_or_uid="2018752", index_or_file="eve"),
+        event_time=datetime.fromtimestamp(base, tz=UTC), src_ip="10.10.10.20", dst_ip="10.10.10.10",
+        dst_port=8000, protocol="tcp", signature="x", attacker_ip="10.10.10.10", victim_ip="10.10.10.20",
+        victim_port=None, direction_basis="alert_src_assumed",
+    )
+    bundle = await EvidenceBuilder(settings, store, NoPcapProvider(), b"k" * 32).build(alert)
+    [files] = [i for i in bundle.evidence_items if i.type == "zeek_files_log"]
+    assert files.count_total == 1 and isinstance(files.data, list)
+    assert files.data[0]["md5"] == "a" * 32 and "analyzers" not in files.data[0]
