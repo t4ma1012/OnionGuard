@@ -143,6 +143,7 @@ class FileEveZeekAdapter(IAlertSource):
                 scan_window_seconds=settings.scan_window_seconds,
                 scan_ports_threshold=settings.scan_ports_threshold,
                 late_window_seconds=settings.late_window_seconds,
+                malware_hashes=[m.hash for m in settings.malware_hashes],
                 dlq=dlq,
             )
         )

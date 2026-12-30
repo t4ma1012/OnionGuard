@@ -1,0 +1,17 @@
+# UC-C (C2 beacon). periodic_events chỉ có khi heuristic beacon đã xác nhận chuỗi kết nối đều nhịp, nên nhãn "c2"
+# do AI tự gán cho loại cảnh báo khác không bao giờ đủ điều kiện chặn.
+# Chặn chiều vào từ máy C2 làm gãy kênh TCP (nạn nhân không nhận được SYN-ACK). KHÔNG đủ cho kênh DNS/UDP.
+policy_id: PCY-CONTAIN-C2
+match:
+  attack_label: c2
+  min_evidence:
+    - {field: periodic_events, operator: ge, value: 6, evidence_source: "ev_bundle.evidence_items[zeek_conn_summary]"}
+allow_action: endpoint_contain_ip
+action_params_schema: {target_host_id: string, management_ip: ip, lab_ip: ip, block_src_ip: ip, enforce_interface: lab}
+constraints:
+  block_scope: ["10.10.10.0/24"]
+  protected_networks: ["10.10.1.0/24", "192.168.94.0/24", "192.168.17.0/24"]
+  max_action_duration_minutes: 15
+  approval_required: true
+  approver_min_role: senior_analyst
+rollback: auto_unblock_on_expiry

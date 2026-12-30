@@ -1,0 +1,17 @@
+# UC01: bo sung moi (2026-12-26) - heuristic Zeek port_scan (dem so phien REJ/S0/RSTO/RSTOS0 toi nhieu
+# cong khac nhau tu 1 nguon trong scan_window_seconds). Nguong theo scan_ports_threshold trong settings.yaml.
+# TODO(CONFIRM): chua chay thu that voi nmap de xac nhan nguong 20 la hop ly trong moi truong demo.
+policy_id: PCY-CONTAIN-SCAN
+match:
+  attack_label: recon
+  min_evidence:
+    - {field: sessions, operator: ge, value: 20, evidence_source: "ev_bundle.evidence_items[zeek_conn_summary]"}
+allow_action: endpoint_contain_ip
+action_params_schema: {target_host_id: string, management_ip: ip, lab_ip: ip, block_src_ip: ip, enforce_interface: lab}
+constraints:
+  block_scope: ["10.10.10.0/24"]
+  protected_networks: ["10.10.1.0/24", "192.168.94.0/24", "192.168.17.0/24"]
+  max_action_duration_minutes: 15
+  approval_required: true
+  approver_min_role: senior_analyst
+rollback: auto_unblock_on_expiry

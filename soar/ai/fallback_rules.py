@@ -23,9 +23,17 @@ from soar.common.models import (
 from soar.common.safety import block_target_violation
 
 ENFORCEMENT_TEXT = (
-    "endpoint-level containment on victim host (drop inbound from block_src_ip on lab iface) "
+    "endpoint-level containment on victim host (drop traffic to and from block_src_ip on lab iface) "
     "— not network block"
 )
+_POLICY_HINT_BY_LABEL = {
+    "brute-force-ftp": "PCY-CONTAIN-FTP-BRUTE",
+    "dos": "PCY-CONTAIN-DOS",
+    "recon": "PCY-CONTAIN-SCAN",
+    "c2": "PCY-CONTAIN-C2",
+    "exfil": "PCY-CONTAIN-DNS-EXFIL",
+    "malware": "PCY-CONTAIN-MALWARE",
+}
 
 
 def _as_int(value: Any) -> int | None:
@@ -41,6 +49,13 @@ def _is_s0_heuristic(alert: NormalizedAlert) -> bool:
     return (
         alert.source == "zeek"
         and alert.original_ref.sid_or_uid.startswith("heuristic:conn_s0:")
+    )
+
+
+def _is_port_scan_heuristic(alert: NormalizedAlert) -> bool:
+    return (
+        alert.source == "zeek"
+        and alert.original_ref.sid_or_uid.startswith("heuristic:port_scan:")
     )
 
 
@@ -161,12 +176,32 @@ def _find_conn_s0(
     return conn_summary, conn_log, s0_count
 
 
+def _find_beacon_summary(items: list[EvidenceItem]) -> tuple[EvidenceItem | None, int]:
+    """Only evidence built from a beacon heuristic alert carries periodic_events."""
+    for item in items:
+        if item.type == "zeek_conn_summary" and item.available and isinstance(item.data, dict):
+            events = _as_int(item.data.get("periodic_events"))
+            if events is not None:
+                return item, events
+    return None, 0
+
+
+def _find_port_scan_summary(items: list[EvidenceItem]) -> tuple[EvidenceItem | None, int]:
+    """zeek_conn_summary for a port-scan alert has resp_p=None (heuristics.py queries every port)."""
+    for item in items:
+        if item.type == "zeek_conn_summary" and item.available and isinstance(item.data, dict):
+            if item.data.get("resp_p") is None:
+                sessions = _as_int(item.data.get("sessions")) or 0
+                return item, sessions
+    return None, 0
+
+
 def _build_recommended_response(
     label: AttackLabel,
     bundle: EvidenceBundle,
     settings: Settings,
 ) -> RecommendedResponse:
-    if label not in {"brute-force-ftp", "dos"}:
+    if label not in _POLICY_HINT_BY_LABEL:
         return RecommendedResponse(action="none", requires_human_approval=True)
 
     alert = bundle.alert
@@ -176,7 +211,7 @@ def _build_recommended_response(
     if target is None or block_target_violation(alert.attacker_ip, settings, victim_ip=alert.victim_ip):
         return RecommendedResponse(action="none", requires_human_approval=True)
 
-    policy_hint = "PCY-CONTAIN-FTP-BRUTE" if label == "brute-force-ftp" else "PCY-CONTAIN-DOS"
+    policy_hint = _POLICY_HINT_BY_LABEL[label]
     return RecommendedResponse(
         action="propose_contain_ip",
         target_host_id=target["target_host_id"],
@@ -197,6 +232,10 @@ def rule_based_triage(bundle: EvidenceBundle, settings: Settings) -> Triage:
     ftp_item, ftp_530_count = _find_ftp_530(items)
     ftp_conn_item, ftp_conn_sessions = _find_ftp_conn_summary(items)
     conn_summary, conn_log, s0_count = _find_conn_s0(items)
+    scan_item, scan_sessions = _find_port_scan_summary(items)
+    beacon_item, beacon_events = _find_beacon_summary(items)
+    malware_item = next((it for it in items if it.type == "zeek_malware_files" and it.available), None)
+    dns_item = next((it for it in items if it.type == "zeek_dns_summary" and it.available), None)
     available_conn = conn_summary or conn_log
 
     attacker_label = str(alert.attacker_ip or alert.src_ip)
@@ -340,6 +379,118 @@ def rule_based_triage(bundle: EvidenceBundle, settings: Settings) -> Triage:
             "Kiểm tra trạng thái lắng nghe dịch vụ và tài nguyên trên máy đích",
             f"Theo dõi thêm lưu lượng theo {attacker_label} trong conn.log và PCAP nếu có",
         ]
+    elif (
+        malware_item is not None
+        and isinstance(malware_item.data, dict)
+        and alert.direction_basis == "zeek_conn_resp_h"
+    ):
+        label = "malware"
+        mapped_usecase = "UC-A"
+        hits = _as_int(malware_item.data.get("ioc_hits")) or 0
+        evidence_refs.append(malware_item.item_id)
+        mitre = MitreAttack(
+            technique_id="T1105",
+            basis=f"{malware_item.item_id} (file tải về trùng mã băm mã độc x{hits})",
+            included=True,
+            note="Khớp luật fallback: heuristic malware_file",
+        )
+        base_evidence.append(TriageEvidence(field="ioc_hits", value=hits, source="zeek"))
+        severity = Severity(level="high", basis=f"{malware_item.item_id}: ioc_hits={hits}")
+        summary = f"Máy {victim_label} đã tải {hits} file trùng mã băm mã độc đã biết từ {attacker_label}."
+        rationale = (
+            f"Bằng chứng {malware_item.item_id}: mã băm Zeek tính từ lưu lượng trùng danh sách mã độc. Tải về chưa "
+            "chứng minh file đã được chạy, nên cần kiểm tra tiến trình trên máy."
+        )
+        investigation = [
+            "Xem kết quả Strelka của cùng mã băm trong Hunt",
+            "Kiểm tra file còn trên máy nạn nhân không và đã được chạy chưa",
+        ]
+    elif dns_item is not None and isinstance(dns_item.data, dict) and alert.direction_basis == "zeek_conn_resp_h":
+        label = "exfil"
+        mapped_usecase = "UC-D"
+        long_queries = _as_int(dns_item.data.get("long_queries")) or 0
+        evidence_refs.append(dns_item.item_id)
+        mitre = MitreAttack(
+            technique_id="T1048.003",
+            basis=f"{dns_item.item_id} (truy vấn DNS dài bất thường x{long_queries})",
+            included=True,
+            note="Khớp luật fallback: heuristic dns_tunnel",
+        )
+        base_evidence.append(TriageEvidence(field="long_queries", value=long_queries, source="zeek"))
+        severity = Severity(level="high", basis=f"{dns_item.item_id}: long_queries={long_queries}")
+        summary = (
+            f"Máy {victim_label} gửi {long_queries} truy vấn DNS có tên rất dài tới {attacker_label}, "
+            "nghi ngờ dữ liệu đang bị tuồn ra ngoài qua DNS."
+        )
+        rationale = (
+            f"Bằng chứng {dns_item.item_id} có {long_queries} tên khác nhau, mỗi tên chứa một đoạn dài như dữ liệu "
+            "mã hóa. Một số dịch vụ hợp lệ cũng dùng tên dài, nên cần giải mã mẫu để xác nhận."
+        )
+        investigation = [
+            "Ghép các đoạn trong tên miền rồi giải mã bằng CyberChef để xem nội dung",
+            "Tìm tiến trình trên máy nạn nhân đã gửi các truy vấn này",
+        ]
+    elif beacon_item is not None and alert.direction_basis == "zeek_conn_resp_h":
+        label = "c2"
+        mapped_usecase = "UC-C"
+        evidence_refs.append(beacon_item.item_id)
+        http_item = next((it for it in items if it.type == "zeek_http_log" and it.available), None)
+        if http_item is not None:
+            evidence_refs.append(http_item.item_id)
+        mitre = MitreAttack(
+            technique_id="T1071.001" if http_item is not None else "T1071",
+            basis=f"{(http_item or beacon_item).item_id} (kết nối đều nhịp x{beacon_events})",
+            included=True,
+            note="Khớp luật fallback: heuristic beacon",
+        )
+        base_evidence.append(TriageEvidence(field="periodic_events", value=beacon_events, source="zeek"))
+        severity = Severity(level="high", basis=f"{beacon_item.item_id}: periodic_events={beacon_events}")
+        port_str = f":{alert.dst_port}" if alert.dst_port is not None else ""
+        summary = (
+            f"Máy {victim_label} tự gọi ra {attacker_label}{port_str} đều nhịp {beacon_events} lần, "
+            "nghi ngờ máy này đã nhiễm và đang liên lạc với máy chủ điều khiển (C2)."
+        )
+        rationale = (
+            f"Bằng chứng {beacon_item.item_id} có {beacon_events} kết nối cách đều nhau, ít dữ liệu, tới cùng một "
+            "đích. Phần mềm hợp lệ (cập nhật, giám sát) cũng có thể gọi đều nhịp, nên cần xác minh tiến trình."
+        )
+        investigation = [
+            "Tìm tiến trình trên máy nạn nhân đã mở các kết nối này (Elastic Agent hoặc Osquery)",
+            "Kiểm tra file tải về từ cùng địa chỉ trước khi chuỗi kết nối bắt đầu",
+        ]
+    elif scan_item is not None and _is_port_scan_heuristic(alert):
+        label = "recon"
+        mapped_usecase = "UC01"
+        evidence_refs.append(scan_item.item_id)
+        mitre = MitreAttack(
+            technique_id="T1046",
+            basis=f"{scan_item.item_id} (zeek_conn_summary sessions={scan_sessions}, nhiều cổng đích)",
+            included=True,
+            note="Khớp luật fallback: heuristic port_scan vượt ngưỡng số phiên/cổng",
+        )
+        base_evidence.append(
+            TriageEvidence(
+                field="conn.log distinct-port sessions",
+                value=scan_sessions,
+                source="zeek",
+            )
+        )
+        severity = Severity(
+            level="low",
+            basis=f"{scan_item.item_id}: sessions={scan_sessions} (quét cổng, chưa xác nhận khai thác)",
+        )
+        summary = (
+            f"Phát hiện quét cổng (nhiều cổng đích bị REJ/S0/RSTO) từ {attacker_label} "
+            f"tới {victim_label} ({scan_sessions} phiên trong cửa sổ quan sát)."
+        )
+        rationale = (
+            f"Bằng chứng {scan_item.item_id} cho thấy {scan_sessions} phiên tới nhiều cổng khác nhau "
+            f"(>= ngưỡng {settings.scan_ports_threshold}), khớp heuristic port_scan."
+        )
+        investigation = [
+            "Đối chiếu danh sách cổng bị quét và dịch vụ đang lắng nghe trên máy đích",
+            "Theo dõi thêm lưu lượng từ nguồn trong các cửa sổ kế tiếp để phân biệt quét đơn lẻ và trinh sát kéo dài",
+        ]
     else:
         label = "unknown"
         mapped_usecase = None
@@ -368,8 +519,9 @@ def rule_based_triage(bundle: EvidenceBundle, settings: Settings) -> Triage:
             "chưa khớp luật phân loại tự động (fallback)."
         )
         rationale = (
-            f"Không đạt ngưỡng brute-force FTP ({settings.ftp_530_threshold}) "
-            f"hoặc flood S0 ({settings.s0_threshold}) trên dữ liệu hiện có."
+            f"Không đạt ngưỡng brute-force FTP ({settings.ftp_530_threshold}), "
+            f"flood S0 ({settings.s0_threshold}) hoặc quét cổng ({settings.scan_ports_threshold}) "
+            "trên dữ liệu hiện có."
         )
         investigation = [
             "Xem xét thủ công các evidence item liên quan và nhật ký gốc trên Security Onion",

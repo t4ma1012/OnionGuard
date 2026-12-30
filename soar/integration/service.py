@@ -58,7 +58,8 @@ def _merge_key(alert: NormalizedAlert) -> tuple[str, ...]:
     kind = alert.signature if alert.source == "zeek" else alert.original_ref.sid_or_uid
     who: tuple[str, ...]
     if alert.attacker_ip is not None and alert.victim_ip is not None:
-        who = (str(alert.attacker_ip), str(alert.victim_ip), str(alert.victim_port))
+        port = alert.victim_port if alert.victim_port is not None else alert.dst_port
+        who = (str(alert.attacker_ip), str(alert.victim_ip), str(port))
     else:
         who = ("flow", alert.community_id or alert.internal_id)
     return (alert.source, kind, *who)

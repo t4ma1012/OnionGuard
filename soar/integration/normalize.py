@@ -32,7 +32,7 @@ _ZEEK_LOG_FIELDS: dict[str, tuple[str, ...]] = {
         "request_body_len",
         "response_body_len",
     ),
-    "files": ("fuid", "mime_type", "filename", "total_bytes", "md5", "sha1"),
+    "files": ("fuid", "mime_type", "filename", "total_bytes", "md5", "sha1", "is_orig"),
     "dns": ("query", "qtype_name", "rcode_name", "answers"),
 }
 

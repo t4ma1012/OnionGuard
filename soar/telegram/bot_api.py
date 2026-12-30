@@ -102,9 +102,10 @@ class BotApiClient:
             if "message is not modified" not in str(exc):  # a repeated edit after a restart is fine
                 raise
 
-    async def get_updates(self, offset: int, timeout: int = 25) -> list[dict[str, Any]]:
-        """Long-poll for button presses only; text messages are never requested."""
-        payload = {"offset": offset, "timeout": timeout, "allowed_updates": ["callback_query"]}
+    async def get_updates(self, offset: int, timeout: int = 25, messages: bool = False) -> list[dict[str, Any]]:
+        """Long-poll for button presses; text messages are requested only when questions are enabled."""
+        kinds = ["callback_query", "message"] if messages else ["callback_query"]
+        payload = {"offset": offset, "timeout": timeout, "allowed_updates": kinds}
         result = await self._call("getUpdates", payload, timeout=timeout + self._timeout)
         if not isinstance(result, list):
             raise TelegramError("getUpdates: result is not a list")

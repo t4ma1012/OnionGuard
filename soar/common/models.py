@@ -74,7 +74,12 @@ class NormalizedAlert(StrictModel):
     victim_ip: IPvAnyAddress | None = None
     victim_port: int | None = Field(default=None, ge=0, le=65535)
     direction_basis: Literal[
-        "zeek_conn_orig_h", "signature_response_rule", "port_direction", "alert_src_assumed", "unresolved"
+        "zeek_conn_orig_h",
+        "zeek_conn_resp_h",  # C2 beacon: the infected victim opens the connection, the attacker answers
+        "signature_response_rule",
+        "port_direction",
+        "alert_src_assumed",
+        "unresolved",
     ] = "unresolved"
 
 
@@ -149,6 +154,7 @@ AttackLabel = Literal[
     "c2",
     "recon",
     "ftp-abuse",
+    "malware",
     "unknown",
 ]
 

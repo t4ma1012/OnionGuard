@@ -64,9 +64,11 @@ ok "VIC: card lab $iface ($VIC_LAB), quản trị $VIC_MGMT"
 [[ -x "$IPTABLES" ]] || stop_here "không có $IPTABLES"
 
 soar_rules() { # lỗi liệt kê KHÔNG được coi là "không có rule"
-  local all
-  all=$("$IPTABLES" -w -S INPUT) || return 1
-  grep -E -- '--comment "?SOAR-ACT-' <<<"$all" || true
+  local all chain
+  for chain in "${@:-INPUT}"; do
+    all=$("$IPTABLES" -w -S "$chain") || return 1
+    grep -E -- '--comment "?SOAR-ACT-' <<<"$all" || true
+  done
 }
 
 has_user() { id -u "$EXEC_USER" >/dev/null 2>&1; }
@@ -106,7 +108,7 @@ if [[ "$uninstall" == 1 ]]; then
       bad "rule mang nhãn SOAR nhưng không đúng mẫu, xem rồi gỡ tay: $line"
     fi
   done <<<"$rules"
-  left=$(soar_rules) || stop_here "không liệt kê được iptables sau khi gỡ"
+  left=$(soar_rules INPUT OUTPUT) || stop_here "không liệt kê được iptables sau khi gỡ"
   [[ -z "$left" ]] || stop_here "còn rule SOAR, chưa xóa wrapper/user: $left"
   ok "không còn rule SOAR"
   systemctl stop 'soar-ttl-*.timer' >/dev/null 2>&1 || true

@@ -18,7 +18,7 @@ audit_path: "data/audit.jsonl"
 audit_rotate_bytes: 67108864  # xoay file audit lúc khởi động khi > 64 MiB; chuỗi hash nối tiếp qua các đoạn (D49)
 dlq_path: "data/dlq.jsonl"
 start_from: "oldest"
-late_window_seconds: 600  # Zeek ghi theo lô, có thể trễ vài phút (đã xác minh)
+late_window_seconds: 240  # demo: đo 30/12, UC-C Zeek trễ < 30 giây (từng thấy trễ vài phút); mặc định cũ 600
 zeek_delay_seconds: 300
 # Cảnh báo cùng rule + kẻ tấn công + nạn nhân + cổng trong khoảng này (tính từ cái đầu) gộp thành 1 bundle,
 # gọi AI 1 lần. Tin Telegram trễ thêm tối đa bằng khoảng này khi tấn công kéo dài. 0 = tắt.
@@ -59,6 +59,10 @@ noise_suppress:
   - {sid: 2034567, reason: "ET HUNTING curl UA to dotted quad: mọi curl trong lab"}
   - {sid: 2034635, reason: "ET INFO Python BaseHTTP ServerBanner: sink/server demo trong lab"}
   - {sid: 2034636, reason: "ET INFO Python SimpleHTTP ServerBanner: http.server demo trong lab"}
+# UC-A: mã băm mã độc. Mục đầu là MẪU DEMO VÔ HẠI do script UC-A tạo ra, không phải mã độc thật.
+malware_hashes:
+  - {hash: "6e328b998017b8b05d2e39986d5b1372d89e1849", name: "Demo.Dropper (mau vo hai)"}
+qa_enabled: true             # UC-E: "/hoi ..." trên Telegram, chỉ đọc, chỉ analyst đã đăng ký
 scan_window_seconds: 30      # UC01: số cổng đích KHÁC NHAU bị từ chối/không đáp trong cửa sổ
 scan_ports_threshold: 20
 zeek_retention_seconds: 86400

@@ -24,7 +24,7 @@ from soar.integration.evidence import verify_bundle
 from soar.response.state_store import ActionStore, utcnow
 
 ALLOWED_ACTION = "endpoint_contain_ip"
-_CONFIRMED_DIRECTION = ("zeek_conn_orig_h", "signature_response_rule")
+_CONFIRMED_DIRECTION = ("zeek_conn_orig_h", "zeek_conn_resp_h", "signature_response_rule")
 _SOURCE_RE = re.compile(r"\[(?P<type>[a-z0-9_]+)\]")
 
 

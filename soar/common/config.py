@@ -63,6 +63,15 @@ class NoiseRule(BaseModel):
     reason: str = Field(min_length=3, max_length=200)
 
 
+class MalwareHash(BaseModel):
+    """A file known to be malicious; compared with the md5/sha1/sha256 Zeek writes to files.log."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    hash: str = Field(pattern=r"^([0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64})$")
+    name: str = Field(min_length=3, max_length=100)
+
+
 class Settings(BaseModel):
     """Application settings loaded from YAML and optional SOAR_* env vars."""
 
@@ -96,6 +105,8 @@ class Settings(BaseModel):
     # Second layer: whole networks that can never contain a block target (defence in depth).
     protected_networks: list[str] = Field(default_factory=list)
     noise_suppress: list[NoiseRule] = Field(default_factory=list)
+    malware_hashes: list[MalwareHash] = Field(default_factory=list)
+    qa_enabled: bool = False  # answer "/hoi ..." messages from registered analysts (read-only)
     ftp_window_seconds: int = Field(default=60, gt=0)
     ftp_530_threshold: int = Field(default=10, gt=0)
     ftp_conn_threshold: int = Field(default=10, gt=0)

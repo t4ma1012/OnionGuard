@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Wrapper chạy TRÊN VIC (cài tại /usr/local/sbin/soar_contain.sh, root:root 0755), là lệnh DUY NHẤT
-# user soar-exec được sudo. Chỉ ngăn chặn tại endpoint: DROP inbound từ một IP lab trên card mạng lab.
+# user soar-exec được sudo. Chỉ ngăn chặn tại endpoint: DROP cả hai chiều với một IP lab trên card mạng lab.
 #
 #   soar_contain.sh add <ACT-YYYYMMDD-xxxxxxxx> <ip> <số phút 1..120>
 #   soar_contain.sh remove|check <ACT-YYYYMMDD-xxxxxxxx> <ip>
@@ -51,8 +51,11 @@ check_iface() {
   [[ "$addrs" != *" inet 10.10.1."* ]] || die 2 "$LAB_IFACE mang dia chi quan tri, tu choi"
 }
 
-# Liệt kê chain INPUT; lỗi liệt kê KHÔNG BAO GIỜ được coi là "không có rule".
-list_rules() { "$IPTABLES" -w -S INPUT || die 1 "khong liet ke duoc iptables"; }
+# Liệt kê chain INPUT và OUTPUT; lỗi liệt kê KHÔNG BAO GIỜ được coi là "không có rule".
+list_rules() {
+  "$IPTABLES" -w -S INPUT || die 1 "khong liet ke duoc iptables"
+  "$IPTABLES" -w -S OUTPUT || die 1 "khong liet ke duoc iptables"
+}
 
 verb="${1:-}"
 if [[ "$verb" == "list" ]]; then
@@ -81,19 +84,27 @@ done
 check_iface
 
 tag="SOAR-$action_id"
-rule=(INPUT -i "$LAB_IFACE" -s "$ip" -m comment --comment "$tag" -j DROP)
+rule_in=(INPUT -i "$LAB_IFACE" -s "$ip" -m comment --comment "$tag" -j DROP)
+rule_out=(OUTPUT -o "$LAB_IFACE" -d "$ip" -m comment --comment "$tag" -j DROP)
 
-# 0 = đúng một rule và đúng nội dung; 3 = không có; 4 = có tag nhưng khác nội dung hoặc bị nhân đôi
+# 0 = đúng một rule mỗi chiều và đúng nội dung; 3 = không có; 4 = có tag nhưng thiếu, khác hoặc bị nhân đôi
+has_rule() { # lỗi tạm thời của iptables: dừng, không được kết luận rule đã bị sửa
+  local rc=0
+  "$IPTABLES" -w -C "$@" 2>/dev/null || rc=$?
+  [[ "$rc" == 0 || "$rc" == 1 ]] || die 1 "khong xac dinh duoc trang thai rule"
+  return "$rc"
+}
 rule_status() {
   local rules count
   rules=$(list_rules) || exit 1
   count=$(grep -cE -- "--comment \"?${tag}\"?( |$)" <<<"$rules" || true)
   [[ "$count" != "0" ]] || return 3
-  [[ "$count" == "1" ]] || return 4
-  local rc=0
-  "$IPTABLES" -w -C "${rule[@]}" 2>/dev/null || rc=$?
-  [[ "$rc" != 1 ]] || return 4
-  [[ "$rc" == 0 ]] || return 1 # lỗi tạm thời: không được kết luận rule đã bị sửa
+  has_in=0 has_out=0
+  has_rule "${rule_in[@]}" && has_in=1
+  has_rule "${rule_out[@]}" && has_out=1
+  [[ "$count" == "2" && "$has_in$has_out" == 11 ]] && return 0
+  [[ "$count" == "1" && "$has_in$has_out" != 00 ]] && return 5 # một nửa của chính ta: chỉ được gỡ nốt
+  return 4
 }
 
 timer="soar-ttl-$action_id"
@@ -117,7 +128,8 @@ flock -w "$LOCK_WAIT" 9 || die 1 "dang co lenh khac chay, thu lai sau"
 
 status=0
 rule_status || status=$?
-[[ "$status" == 0 || "$status" == 3 || "$status" == 4 ]] || die 1 "khong xac dinh duoc trang thai rule"
+[[ "$status" == 5 && "$verb" != "remove" ]] && status=4
+[[ "$status" == 0 || "$status" == 3 || "$status" == 4 || "$status" == 5 ]] || die 1 "khong xac dinh duoc trang thai rule"
 
 case "$verb" in
   check)
@@ -130,13 +142,19 @@ case "$verb" in
       exit 0
     fi
     schedule_ttl || die 1 "khong hen duoc gio go tren VIC: KHONG them rule"
-    "$IPTABLES" -w -I "${rule[@]}" || { cancel_ttl; die 1 "them rule that bai"; }
+    "$IPTABLES" -w -I "${rule_in[@]}" || { cancel_ttl; die 1 "them rule that bai"; }
+    if ! "$IPTABLES" -w -I "${rule_out[@]}"; then # không để lại một nửa
+      if "$IPTABLES" -w -D "${rule_in[@]}"; then cancel_ttl; fi
+      die 1 "them rule chieu ra that bai"
+    fi
     rule_status || die 1 "da them nhung khong xac minh duoc rule"
     ;;
   remove)
     [[ "$status" != 3 ]] || { cancel_ttl; exit 3; }
-    [[ "$status" == 0 ]] || die 4 "rule $tag da bi sua, khong tu go"
-    "$IPTABLES" -w -D "${rule[@]}" || die 1 "go rule that bai" # chỉ đúng rule này, không bao giờ -F
+    [[ "$status" == 0 || "$status" == 5 ]] || die 4 "rule $tag da bi sua, khong tu go"
+    # chỉ đúng hai rule này, không bao giờ -F; gỡ dở dang thì lần sau gỡ nốt
+    [[ "$has_out" == 0 ]] || "$IPTABLES" -w -D "${rule_out[@]}" || die 1 "go rule that bai"
+    [[ "$has_in" == 0 ]] || "$IPTABLES" -w -D "${rule_in[@]}" || die 1 "go rule that bai"
     status=0
     rule_status || status=$?
     [[ "$status" == 3 ]] || die 1 "rule $tag van con sau khi go"

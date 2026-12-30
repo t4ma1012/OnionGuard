@@ -42,7 +42,9 @@ def flow_key(alert: NormalizedAlert, window_seconds: int = 300) -> dict[str, Any
     src_ip = str(alert.attacker_ip or alert.src_ip)
     dst_ip = str(alert.victim_ip or alert.dst_ip)
     dst_port = alert.victim_port if alert.victim_port is not None else alert.dst_port
-    if (
+    if alert.direction_basis == "zeek_conn_resp_h":  # the victim opened the flow: look it up as it was sent
+        src_ip, dst_ip, src_port, dst_port = str(alert.src_ip), str(alert.dst_ip), alert.src_port, alert.dst_port
+    elif (
         alert.attacker_ip is not None
         and alert.victim_ip is not None
         and alert.attacker_ip == alert.dst_ip

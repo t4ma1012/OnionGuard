@@ -6,8 +6,9 @@ from collections.abc import Sequence
 from datetime import timedelta
 from uuid import uuid4
 
+from soar.ai.fallback_rules import rule_based_triage
 from soar.ai.triage import TriageOutcome
-from soar.common.models import ActionState, EvidenceBundle
+from soar.common.models import ActionState, EvidenceBundle, Policy, RecommendedResponse, Triage
 from soar.response.executor import APPLIED_UNCONFIRMED, CHECKED_ABSENT, UNKNOWN, Executor
 from soar.response.policy import ContainRequest, PolicyEngine
 from soar.response.reconciler import LATE_APPLY, Reconciler
@@ -21,8 +22,20 @@ _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS action_alerts (bundle_id TEXT PRIMARY KEY, action_id TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS action_reports (action_id TEXT PRIMARY KEY, state TEXT NOT NULL)",
 )
+RULE_NOTE = "⚠️ LUẬT đề xuất chặn vì đủ bằng chứng. AI KHÔNG đề xuất."
 ACTION_PENDING = "action_pending"  # audit event of a new approval request; soar.watch_approval reads it
 FALLBACK_NOTE = "⚠️ LLM không trả lời được: phân tích dưới đây theo luật cố định, không phải AI."
+
+
+def _request(label: str, rr: RecommendedResponse, policy: Policy) -> ContainRequest:
+    return ContainRequest(
+        label,
+        rr.target_host_id,
+        None if rr.management_ip is None else str(rr.management_ip),
+        None if rr.lab_ip is None else str(rr.lab_ip),
+        None if rr.block_src_ip is None else str(rr.block_src_ip),
+        policy.constraints.max_action_duration_minutes,
+    )
 
 
 class ResponseWorkflow:
@@ -39,33 +52,35 @@ class ResponseWorkflow:
         Safe to repeat for the same bundle after a crash."""
         triage = outcome.triage
         note = FALLBACK_NOTE if outcome.status == "fallback" else self.llm_note
+        # isolate_sim is only a simulation, so like "none" it blocks nothing: the rules get their say
+        ai_declined = triage is not None and triage.recommended_response.action != "propose_contain_ip"
         linked = self.store.conn.execute(
             "SELECT action_id FROM action_alerts WHERE bundle_id = ?", (bundle.bundle_id,)
         ).fetchone()
         if linked is not None:
             action = self.store.get(str(linked["action_id"]))
             assert action is not None
-            await self._announce(action, bundle, outcome, note)
+            await self._announce(action, bundle, outcome, f"{RULE_NOTE}\n{note}".strip() if ai_declined else note)
             return action, []
         if triage is None:  # TC15: invalid AI output is never forwarded
             return None, ["triage failed"]
-        rr = triage.recommended_response
+        rr, label = triage.recommended_response, triage.attack_hypothesis.label
+        if ai_declined and (rules := self._rule_proposal(bundle)) is not None:
+            # An LLM that misjudges (or is talked out of) an attack must not hide it from the approver.
+            self.audit.append(
+                "rule_proposal",
+                {"alert_id": bundle.alert.internal_id, "ai_label": label, "rule_label": rules.attack_hypothesis.label},
+            )
+            rr, label = rules.recommended_response, rules.attack_hypothesis.label
+            note = f"{RULE_NOTE}\n{note}".strip()
         if rr.action != "propose_contain_ip":
             await self.bot.notify(bundle, triage, None, outcome.citations, note=note)
             return None, []
-        label = triage.attack_hypothesis.label
         policy = self.engine.policy_for(label)
         if policy is None:
             reasons = [f"no policy for label {label}"]
         else:
-            request = ContainRequest(
-                label,
-                rr.target_host_id,
-                None if rr.management_ip is None else str(rr.management_ip),
-                None if rr.lab_ip is None else str(rr.lab_ip),
-                None if rr.block_src_ip is None else str(rr.block_src_ip),
-                policy.constraints.max_action_duration_minutes,
-            )
+            request = _request(label, rr, policy)
             reasons = self.engine.evaluate(policy.policy_id, bundle, request)
         if reasons or policy is None:
             self.audit.append("proposal_denied", {"alert_id": bundle.alert.internal_id, "reasons": reasons})
@@ -91,6 +106,16 @@ class ResponseWorkflow:
         self.audit.append(event, {"alert_id": bundle.alert.internal_id, "action_id": action.action_id})
         await self._announce(action, bundle, outcome, note)
         return action, []
+
+    def _rule_proposal(self, bundle: EvidenceBundle) -> Triage | None:
+        """The deterministic reading of the evidence, only if it wants containment AND the policy allows it."""
+        rules = rule_based_triage(bundle, self.settings)
+        label = rules.attack_hypothesis.label
+        policy = self.engine.policy_for(label)
+        if rules.recommended_response.action != "propose_contain_ip" or policy is None:
+            return None
+        request = _request(label, rules.recommended_response, policy)
+        return None if self.engine.evaluate(policy.policy_id, bundle, request) else rules
 
     async def _announce(self, action: StoredAction, bundle: EvidenceBundle, outcome: TriageOutcome, note: str) -> None:
         """First alert of an action: store its evidence and ask for approval. Later ones: one extra line."""

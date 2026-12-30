@@ -8,7 +8,8 @@ import math
 import re
 import sqlite3
 import statistics
-from collections.abc import Iterator
+import zlib
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -83,6 +84,9 @@ _BEACON_MIN_EVENTS = 6
 _BEACON_MAX_BODY = 2048
 _BEACON_MIN_INTERVAL = 5.0
 _BEACON_MAX_CV = 0.2
+_RULE_DNS_TUNNEL = "dns_tunnel"
+_RULE_MALWARE = "malware_file"
+_DNS_LONG_LABEL = 30  # data smuggled in a query needs long labels; ordinary host names do not
 _RULE_PORT_SCAN = "port_scan"
 # Refused/unanswered/aborted attempts; completed sessions (SF) never count towards a scan.
 _SCAN_STATES = frozenset({"REJ", "S0", "RSTO", "RSTOS0"})
@@ -99,7 +103,18 @@ _RULE_TO_LOG: dict[str, str] = {
     _RULE_HTTP_SQLI: "http",
     _RULE_HTTP_POST: "http",
     _RULE_BEACON: "conn",
+    _RULE_DNS_TUNNEL: "dns",
+    _RULE_MALWARE: "files",
 }
+
+
+def malware_download(rec: dict[str, Any], hashes: Collection[str]) -> bool:
+    """A listed file that the connection's opener RECEIVED. An upload has the roles reversed, so it is not counted."""
+    return rec.get("is_orig") is False and any(str(rec.get(k, "")).lower() in hashes for k in ("md5", "sha1", "sha256"))
+
+
+def is_long_dns_query(query: Any) -> bool:
+    return any(len(label) >= _DNS_LONG_LABEL for label in str(query or "").split("."))
 
 
 @contextmanager
@@ -168,6 +183,9 @@ class ZeekHeuristics:
         post_min_bytes: int = 1024,
         post_threshold: int = 3,
         beacon_window_seconds: int = 600,
+        dns_window_seconds: int = 60,
+        dns_threshold: int = 10,
+        malware_hashes: Collection[str] = (),
     ) -> None:
         if isinstance(db, sqlite3.Connection):
             self._conn = db
@@ -186,6 +204,9 @@ class ZeekHeuristics:
         self._post_min_bytes = post_min_bytes
         self._post_threshold = post_threshold
         self._beacon_window_seconds = beacon_window_seconds
+        self._dns_window_seconds = dns_window_seconds
+        self._dns_threshold = dns_threshold
+        self._malware_hashes = frozenset(malware_hashes)
         self._late_window_seconds = late_window_seconds
         self._dlq = dlq
         with _maybe_transaction(self._conn):
@@ -338,6 +359,18 @@ class ZeekHeuristics:
                     self._increment_window(
                         _RULE_HTTP_POST, orig_ip, resp_ip, resp_p, ts, uid, self._ftp_window_seconds
                     )
+            if log_name == "files" and malware_download(rec, self._malware_hashes):
+                self._increment_window(_RULE_MALWARE, orig_ip, resp_ip, resp_p, ts, uid, self._ftp_window_seconds)
+            if log_name == "dns" and resp_p == 53 and is_long_dns_query(rec.get("query")):
+                win = int(math.floor(ts / self._dns_window_seconds) * self._dns_window_seconds)
+                fresh = self._conn.execute(
+                    "INSERT OR IGNORE INTO heuristic_ports VALUES (?, ?, ?, ?, ?)",
+                    (_RULE_DNS_TUNNEL, orig_ip, resp_ip, win, zlib.crc32(str(rec["query"]).lower().encode())),
+                ).rowcount
+                if fresh:  # a resolver retrying one name is not more data leaving
+                    self._increment_window(
+                        _RULE_DNS_TUNNEL, orig_ip, resp_ip, resp_p, ts, uid, self._dns_window_seconds
+                    )
             if log_name == "conn":
                 if rec.get("conn_state") == "SF" and (_as_int(rec.get("orig_bytes")) or 0) <= _BEACON_MAX_BODY:
                     self._conn.execute(
@@ -377,26 +410,30 @@ class ZeekHeuristics:
                     )
 
     def _detect_beacons(self, effective_now: float) -> None:
-        """Turn quiet, regular low-volume series into a closed-later beacon window (once per series)."""
+        """Turn regular low-volume series into a beacon window.
+
+        Only events old enough to be complete are judged, so malware that never stops calling is found too.
+        A series that goes on is reported again at most once per beacon window.
+        """
         quiet_before = effective_now - self._late_window_seconds
         cutoff = effective_now - 2 * self._beacon_window_seconds
         self._conn.execute("DELETE FROM heuristic_beacon WHERE ts < ?", (cutoff,))
         keys = self._conn.execute(
             "SELECT orig_h, resp_h, resp_p FROM heuristic_beacon "
-            "GROUP BY 1, 2, 3 HAVING COUNT(*) >= ? AND MAX(ts) <= ?",
-            (_BEACON_MIN_EVENTS, quiet_before),
+            "WHERE ts <= ? GROUP BY 1, 2, 3 HAVING COUNT(*) >= ?",
+            (quiet_before, _BEACON_MIN_EVENTS),
         ).fetchall()
         for k in keys:
             last = float(
                 self._conn.execute(
-                    "SELECT MAX(ts) FROM heuristic_beacon WHERE orig_h = ? AND resp_h = ? AND resp_p = ?",
-                    (k["orig_h"], k["resp_h"], k["resp_p"]),
+                    "SELECT MAX(ts) FROM heuristic_beacon WHERE orig_h = ? AND resp_h = ? AND resp_p = ? AND ts <= ?",
+                    (k["orig_h"], k["resp_h"], k["resp_p"], quiet_before),
                 ).fetchone()[0]
             )
             rows = self._conn.execute(
                 "SELECT ts, uid FROM heuristic_beacon "
-                "WHERE orig_h = ? AND resp_h = ? AND resp_p = ? AND ts >= ? ORDER BY ts",
-                (k["orig_h"], k["resp_h"], k["resp_p"], last - self._beacon_window_seconds),
+                "WHERE orig_h = ? AND resp_h = ? AND resp_p = ? AND ts BETWEEN ? AND ? ORDER BY ts",
+                (k["orig_h"], k["resp_h"], k["resp_p"], last - self._beacon_window_seconds, last),
             ).fetchall()
             times = [float(r["ts"]) for r in rows]
             gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
@@ -408,6 +445,17 @@ class ZeekHeuristics:
             else:
                 continue
             rows, times = rows[start:], times[start:]
+            previous = self._conn.execute(
+                "SELECT MAX(last_ts) FROM heuristic_windows "
+                "WHERE rule = ? AND orig_h = ? AND resp_h = ? AND resp_p = ?",
+                (_RULE_BEACON, k["orig_h"], k["resp_h"], k["resp_p"]),
+            ).fetchone()[0]
+            if (
+                previous is not None
+                and times[0] - float(previous) <= 3 * mean  # the same series, still going
+                and last - float(previous) < self._beacon_window_seconds
+            ):
+                continue
             self._conn.execute(
                 """
                 INSERT OR IGNORE INTO heuristic_windows
@@ -506,6 +554,14 @@ class ZeekHeuristics:
                     signature = "SOAR zeek-heuristic: periodic low-volume beaconing to one destination"
                     log_file = "conn.log"
                     sid_or_uid = f"heuristic:beacon:{first_uid}"
+                elif rule == _RULE_DNS_TUNNEL and count >= self._dns_threshold:
+                    signature = "SOAR zeek-heuristic: many long DNS queries to one server (possible DNS exfiltration)"
+                    log_file = "dns.log"
+                    sid_or_uid = f"heuristic:dns_tunnel:{first_uid}"
+                elif rule == _RULE_MALWARE:
+                    signature = "SOAR zeek-heuristic: downloaded file matches a known malware hash"
+                    log_file = "files.log"
+                    sid_or_uid = f"heuristic:malware_file:{first_uid}"
                 else:
                     continue
 
@@ -520,6 +576,8 @@ class ZeekHeuristics:
                         "window_end": win_end,
                     }
                 )
+                # Beacons, DNS tunnels and downloads are opened by the infected host: the victim is the originator.
+                outbound = rule in (_RULE_BEACON, _RULE_DNS_TUNNEL, _RULE_MALWARE)
                 try:
                     # model_validate: same pydantic validation as the constructor; IP fields arrive as str
                     alert = NormalizedAlert.model_validate(
@@ -531,17 +589,17 @@ class ZeekHeuristics:
                             "dst_ip": resp_h,
                             "src_port": None,
                             "dst_port": None if rule == _RULE_PORT_SCAN else resp_p,
-                            "protocol": "tcp",
+                            "protocol": "udp" if rule == _RULE_DNS_TUNNEL else "tcp",
                             "signature": signature,
                             "severity_raw": None,
                             "related_logs": [f"{log_file}:{first_uid}"] if first_uid else [],
                             "raw_excerpt": excerpt[:4096],
                             "community_id": None,
                             "flow_id": None,
-                            "attacker_ip": orig_h,
-                            "victim_ip": resp_h,
-                            "victim_port": None if rule == _RULE_PORT_SCAN else resp_p,
-                            "direction_basis": "zeek_conn_orig_h",
+                            "attacker_ip": resp_h if outbound else orig_h,
+                            "victim_ip": orig_h if outbound else resp_h,
+                            "victim_port": None if outbound or rule == _RULE_PORT_SCAN else resp_p,
+                            "direction_basis": "zeek_conn_resp_h" if outbound else "zeek_conn_orig_h",
                         }
                     )
                 except (ValidationError, ValueError) as exc:

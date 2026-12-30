@@ -31,8 +31,14 @@ def _int(value: object) -> int:
 
 class UpdatePoller:
     def __init__(
-        self, api: BotApiClient, bot: SocBot, audit: AuditLog, clock: Callable[[], float] = time.time
+        self,
+        api: BotApiClient,
+        bot: SocBot,
+        audit: AuditLog,
+        clock: Callable[[], float] = time.time,
+        on_question: Callable[[int, str], None] | None = None,
     ) -> None:
+        self.on_question = on_question  # (chat_id, question); must only queue, approvals wait behind it
         self.api, self.bot, self.audit, self.clock = api, bot, audit, clock
         self.conn = bot.store.conn
         self.conn.execute(_SCHEMA)
@@ -42,7 +48,7 @@ class UpdatePoller:
         return 0 if row is None or self.clock() - float(row[1]) > _OFFSET_MAX_AGE else int(row[0])
 
     async def run_once(self, timeout: int = 25) -> int:
-        updates = await self.api.get_updates(self.offset(), timeout)
+        updates = await self.api.get_updates(self.offset(), timeout, self.on_question is not None)
         for update in updates:
             update_id = update.get("update_id")
             if not isinstance(update_id, int):
@@ -57,6 +63,9 @@ class UpdatePoller:
         return len(updates)
 
     async def _handle(self, update: dict[str, Any]) -> None:
+        if self.on_question is not None and isinstance(update.get("message"), dict):
+            self._question(update["message"])
+            return
         query = update.get("callback_query")
         if not isinstance(query, dict):
             return
@@ -74,3 +83,16 @@ class UpdatePoller:
         await self.bot.handle_callback(
             CallbackUpdate(str(query.get("data", ""))[:64], from_id, _int(chat.get("id")), str(chat.get("type", "")))
         )
+
+    def _question(self, message: dict[str, Any]) -> None:
+        """Only ``/hoi ...`` typed by a registered analyst in their own private chat. Never an approval."""
+        sender, chat, text = message.get("from"), message.get("chat"), message.get("text")
+        from_id = _int(sender.get("id")) if isinstance(sender, dict) else 0
+        analyst = self.bot.callbacks.analysts.get(from_id)
+        if analyst is None:
+            self.audit.append("telegram_ignored", {"from_id": from_id})
+            return
+        if not isinstance(chat, dict) or chat.get("type") != "private" or _int(chat.get("id")) != analyst.chat_id:
+            return
+        if self.on_question is not None and isinstance(text, str) and text.startswith(("/hoi ", "/hỏi ")):
+            self.on_question(analyst.chat_id, text[5:].strip())

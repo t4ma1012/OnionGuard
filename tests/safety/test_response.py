@@ -20,11 +20,19 @@ from soar.common.audit import AuditLog, verify_chain
 from soar.common.config import Settings, load_settings
 from soar.common.crypto import canonical_json, hmac_sha256_hex, sha256_hex
 from soar.common.db import connect
-from soar.common.models import ActionState, EvidenceBundle, EvidenceItem, Integrity, Predicate, Provenance
+from soar.common.models import (
+    ActionState,
+    EvidenceBundle,
+    EvidenceItem,
+    Integrity,
+    Predicate,
+    Provenance,
+    RecommendedResponse,
+)
 from soar.response.executor import Executor, SshVictimShell, VictimUnreachable, executor_from_env
 from soar.response.policy import ApprovedAction, ContainRequest, PolicyEngine, evaluate_predicate, load_policies
 from soar.response.state_store import ActionStore, StoredAction
-from soar.response.workflow import ResponseWorkflow
+from soar.response.workflow import RULE_NOTE, ResponseWorkflow
 from soar.telegram.api import FakeTelegram
 from soar.telegram.bot import SocBot
 from soar.telegram.callbacks import OPS, CallbackService, CallbackUpdate
@@ -637,6 +645,18 @@ def test_wrapper_only_touches_its_own_rule(tmp_path: Path) -> None:
     assert victim.sh("remove", AID, "10.10.10.10")[0] == 3
 
 
+def test_wrapper_blocks_both_directions_and_can_finish_a_half_removed_rule(tmp_path: Path) -> None:
+    """Inbound alone would let DNS or UDP carry data out."""
+    victim = FakeVictim(tmp_path)
+    assert victim.sh("add", AID, "10.10.10.10", "30")[0] == 0
+    out = f"OUTPUT -o ens34 -d 10.10.10.10 -m comment --comment SOAR-{AID} -j DROP"
+    assert sorted(victim.all_rules()) == [f"INPUT -i ens34 -s 10.10.10.10 -m comment --comment SOAR-{AID} -j DROP", out]
+    victim.state.write_text("\n".join(victim.rules()) + "\n", encoding="utf-8")  # the outbound half is lost
+    assert victim.sh("check", AID, "10.10.10.10")[0] == 4  # half a block is never reported as a block
+    assert victim.sh("add", AID, "10.10.10.10", "30")[0] == 4
+    assert victim.sh("remove", AID, "10.10.10.10")[0] == 0 and victim.all_rules() == [] and victim.timers() == []
+
+
 def test_wrapper_never_reports_absent_when_iptables_fails(tmp_path: Path) -> None:
     victim = FakeVictim(tmp_path)
     Path(f"{victim.state}.broken").touch()
@@ -832,3 +852,38 @@ async def test_a_later_merged_group_adds_its_count_to_the_open_request(tmp_path:
     thread = next(m for m in env.tg.messages.values() if m.buttons).text
     assert "(cùng nguồn) · 🔁 3 cảnh báo giống nhau đã gộp (15:36:00 → 15:36:20 UTC)" in thread
     assert len(env.tg.messages) == 1
+
+
+# --- the rules back up an LLM that declines ---------------------------------------------------------
+
+
+async def _propose_declined(env: Lab, action: str = "none") -> tuple[StoredAction | None, list[str]]:
+    """The LLM answers with a valid triage that calls the attack harmless."""
+    declined = rule_based_triage(env.bundle, env.settings)
+    if action == "none":  # a simulated isolation keeps its attack label
+        declined.attack_hypothesis.label = "unknown"
+    declined.recommended_response = RecommendedResponse.model_validate({"action": action})
+    llm = FakeLLMClient([declined.model_dump_json()])
+    outcome = await TriageService(llm, env.settings, env.audit, KEY).triage(env.bundle)
+    assert outcome.triage is not None and outcome.triage.recommended_response.action == action
+    return await env.flow.propose(env.bundle, outcome)
+
+
+@pytest.mark.parametrize("ai_action", ["none", "isolate_sim"])
+async def test_llm_that_misses_an_attack_does_not_hide_it_from_the_approver(tmp_path: Path, ai_action: str) -> None:
+    env = await lab(tmp_path)
+    assert env.victim is not None
+    action, _ = await _propose_declined(env, ai_action)
+    assert action is not None and action.policy_id == FTP and str(action.block_src_ip) == "10.10.10.10"
+    assert action.state == ActionState.PENDING and env.victim.rules() == []  # still only a question to a human
+    message = next(m for m in env.tg.messages.values() if m.buttons)
+    assert message.text.startswith(RULE_NOTE)
+    assert "rule_proposal" in env.audit_text()
+
+
+async def test_rules_stay_silent_when_the_policy_would_refuse(tmp_path: Path) -> None:
+    env = await lab(tmp_path)
+    env.engine.policies.clear()
+    action, reasons = await _propose_declined(env)
+    assert action is None and reasons == []
+    assert not any(m.buttons for m in env.tg.messages.values()) and "rule_proposal" not in env.audit_text()

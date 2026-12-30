@@ -176,8 +176,10 @@ def test_tc13_unknown_target_fail_closed() -> None:
 
 
 def test_non_containable_label_has_no_action() -> None:
+    # "recon" gained a policy (PCY-CONTAIN-SCAN, 2026-12-26) so it is no longer a non-containable
+    # example here; "sqli" still has no policy and stays action=none.
     o = good()
-    o["attack_hypothesis"]["label"] = "recon"
+    o["attack_hypothesis"]["label"] = "sqli"
     r = run(o)
     assert r.triage is not None and r.triage.recommended_response.action == "none"
 

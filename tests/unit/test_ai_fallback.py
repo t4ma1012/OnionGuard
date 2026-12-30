@@ -442,3 +442,94 @@ def test_fallback_uses_resolved_direction_in_evidence_dos_unknown_and_missing_in
     )
     unres_triage = rule_based_triage(unk_bundle.model_copy(update={"alert": unres_alert}), settings)
     assert any("hướng tấn công chưa xác định" in m for m in unres_triage.missing_information)
+
+
+def test_fallback_port_scan_heuristic(tmp_path: Path) -> None:
+    """UC01 (2026-12-26): port_scan heuristic now proposes containment via PCY-CONTAIN-SCAN."""
+    settings = _make_settings(tmp_path)
+    alert = NormalizedAlert(
+        internal_id="evt-scan-1",
+        source="zeek",
+        original_ref=OriginalRef(sid_or_uid="heuristic:port_scan:C1", index_or_file="conn.log"),
+        event_time=datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC),
+        src_ip="10.10.10.10",
+        dst_ip="10.10.10.20",
+        protocol="tcp",
+        signature="SOAR zeek-heuristic: TCP port scan (many distinct ports refused/unanswered)",
+        attacker_ip="10.10.10.10",
+        victim_ip="10.10.10.20",
+        victim_port=None,
+        direction_basis="zeek_conn_orig_h",
+    )
+    bundle = EvidenceBundle(
+        bundle_id="ev-scan",
+        alert=alert,
+        evidence_items=[
+            EvidenceItem(
+                item_id="ev-scan#item0",
+                type="zeek_conn_summary",
+                data={
+                    "orig_h": "10.10.10.10", "resp_h": "10.10.10.20", "resp_p": None,
+                    "sessions": 25, "conn_states": {"REJ": 20, "S0": 5},
+                },
+                count_total=25,
+                available=True,
+                provenance=Provenance(source="zeek", path="conn.log", adapter="A"),
+            ),
+            EvidenceItem(
+                item_id="ev-scan#item1",
+                type="pcap_excerpt",
+                available=False,
+                reason="no_pcap",
+                provenance=Provenance(source="suricata_pcap", adapter="A"),
+            ),
+        ],
+        correlation=Correlation(level="corroborated", key="10.10.10.10+10.10.10.20+scan"),
+    )
+    triage = rule_based_triage(bundle, settings)
+    assert triage.attack_hypothesis.label == "recon"
+    assert triage.attack_hypothesis.mapped_usecase == "UC01"
+    assert triage.attack_hypothesis.mitre_attack.included is True
+    assert triage.attack_hypothesis.mitre_attack.technique_id == "T1046"
+    assert triage.recommended_response.action == "propose_contain_ip"
+    assert triage.recommended_response.block_src_ip == IPv4Address("10.10.10.10")
+    assert triage.recommended_response.target_host_id == "VIC"
+    assert triage.recommended_response.policy_hint == "PCY-CONTAIN-SCAN"
+    val = validate_triage(triage.model_dump_json(), bundle, settings)
+    assert val.ok is True, val.errors
+
+
+def test_fallback_port_scan_below_threshold_stays_unknown(tmp_path: Path) -> None:
+    """Sessions below scan_ports_threshold and no heuristic sid prefix must not be misclassified."""
+    settings = _make_settings(tmp_path)
+    alert = NormalizedAlert(
+        internal_id="evt-scan-2",
+        source="suricata",
+        original_ref=OriginalRef(sid_or_uid="1234", index_or_file="eve.json"),
+        event_time=datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC),
+        src_ip="10.10.10.10",
+        dst_ip="10.10.10.20",
+        protocol="tcp",
+        signature="Some other low-signal alert",
+    )
+    bundle = EvidenceBundle(
+        bundle_id="ev-scan2",
+        alert=alert,
+        evidence_items=[
+            EvidenceItem(
+                item_id="ev-scan2#item0",
+                type="zeek_conn_summary",
+                data={
+                    "orig_h": "10.10.10.10", "resp_h": "10.10.10.20", "resp_p": None,
+                    "sessions": 3, "conn_states": {"REJ": 3},
+                },
+                count_total=3,
+                available=True,
+                provenance=Provenance(source="zeek", path="conn.log", adapter="A"),
+            ),
+        ],
+        correlation=Correlation(level="partial", key="10.10.10.10+10.10.10.20+scan2"),
+    )
+    triage = rule_based_triage(bundle, settings)
+    assert triage.attack_hypothesis.label == "unknown"
+    assert triage.recommended_response.action == "none"

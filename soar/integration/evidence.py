@@ -23,6 +23,7 @@ from soar.common.models import (
     Provenance,
 )
 from soar.integration.direction import confirm_with_conn
+from soar.integration.heuristics import is_long_dns_query, malware_download
 from soar.integration.pcap import PcapProvider, PcapResult, flow_key
 from soar.integration.zeek_store import ZeekStore
 
@@ -50,6 +51,16 @@ def _heuristic_window_end(alert: NormalizedAlert) -> datetime | None:
     try:
         return datetime.fromtimestamp(float(json.loads(alert.raw_excerpt)["window_end"]), tz=UTC)
     except (ValueError, TypeError, KeyError, OverflowError, OSError):
+        return None
+
+
+def _beacon_events(alert: NormalizedAlert) -> int | None:
+    """Regular connections the beacon heuristic counted; None for every other alert."""
+    if alert.source != "zeek" or not alert.original_ref.sid_or_uid.startswith("heuristic:beacon:"):
+        return None
+    try:
+        return int(json.loads(alert.raw_excerpt)["count"])
+    except (ValueError, TypeError, KeyError):
         return None
 
 
@@ -408,6 +419,11 @@ class EvidenceBuilder:
         victim_ip = str(alert.victim_ip) if alert.victim_ip is not None else None
         victim_port = alert.victim_port
         direction_ok = attacker_ip is not None and victim_ip is not None
+        # Zeek logs are keyed by who opened the connection, which for a beacon is the victim.
+        orig_ip, resp_ip, service_port = attacker_ip, victim_ip, victim_port
+        if alert.direction_basis == "zeek_conn_resp_h":
+            orig_ip, resp_ip, service_port = victim_ip, attacker_ip, alert.dst_port
+        beacon_events = _beacon_events(alert)
 
         items: list[EvidenceItem] = []
         zeek_rows_seen: list[dict[str, Any]] = []
@@ -422,12 +438,12 @@ class EvidenceBuilder:
 
         # Zeek connection summary (always included; queries use resolved attacker/victim direction)
         if direction_ok:
-            assert attacker_ip is not None and victim_ip is not None
+            assert orig_ip is not None and resp_ip is not None
             conn_rows, conn_total = self._zeek_store.query(
                 "conn",
-                orig_h=attacker_ip,
-                resp_h=victim_ip,
-                resp_p=victim_port,
+                orig_h=orig_ip,
+                resp_h=resp_ip,
+                resp_p=service_port,
                 t_from=t_from,
                 t_to=t_to,
                 limit=_CONN_SUMMARY_LIMIT,
@@ -436,7 +452,7 @@ class EvidenceBuilder:
                 matched_comm = [
                     r
                     for r in comm_conns
-                    if str(r.get("id.orig_h")) == attacker_ip and str(r.get("id.resp_h")) == victim_ip
+                    if str(r.get("id.orig_h")) == orig_ip and str(r.get("id.resp_h")) == resp_ip
                 ]
                 if matched_comm:
                     conn_rows = matched_comm
@@ -452,9 +468,9 @@ class EvidenceBuilder:
                     item_id=next_id(),
                     type="zeek_conn_summary",
                     data={
-                        "orig_h": attacker_ip,
-                        "resp_h": victim_ip,
-                        "resp_p": victim_port,
+                        "orig_h": orig_ip,
+                        "resp_h": resp_ip,
+                        "resp_p": service_port,
                         "sessions": 0,
                         "conn_states": {},
                     },
@@ -471,13 +487,14 @@ class EvidenceBuilder:
                 state = str(row.get("conn_state") or "UNKNOWN")
                 conn_states[state] = conn_states.get(state, 0) + 1
             summary: dict[str, Any] = {
-                "orig_h": attacker_ip,
-                "resp_h": victim_ip,
-                "resp_p": victim_port,
+                "orig_h": orig_ip,
+                "resp_h": resp_ip,
+                "resp_p": service_port,
                 "sessions": conn_total,
                 "conn_states": conn_states,
             }
-            if alert.original_ref.sid_or_uid.startswith("heuristic:beacon:"):
+            if beacon_events is not None:
+                summary["periodic_events"] = beacon_events  # only a detected beacon has this; PCY-CONTAIN-C2 needs it
                 # the periodicity itself is the evidence: seconds since the first connection
                 stamps = sorted(float(row["ts"]) for row in conn_rows)
                 summary["start_offsets_s"] = [round(t - stamps[0], 1) for t in stamps[:max_items]]
@@ -494,12 +511,12 @@ class EvidenceBuilder:
             )
 
         # Port-specific detailed Zeek log item (secondary for UC02 when ftp.log is absent)
-        if direction_ok and victim_port == 21:
-            assert attacker_ip is not None and victim_ip is not None
+        if direction_ok and service_port == 21:
+            assert orig_ip is not None and resp_ip is not None
             all_ftp_rows, ftp_total = self._zeek_store.query(
                 "ftp",
-                orig_h=attacker_ip,
-                resp_h=victim_ip,
+                orig_h=orig_ip,
+                resp_h=resp_ip,
                 resp_p=21,
                 t_from=t_from,
                 t_to=t_to,
@@ -550,13 +567,13 @@ class EvidenceBuilder:
                         provenance=ftp_prov,
                     )
                 )
-        elif direction_ok and victim_port in _HTTP_PORTS:
-            assert attacker_ip is not None and victim_ip is not None
+        elif direction_ok and (service_port in _HTTP_PORTS or beacon_events is not None):
+            assert orig_ip is not None and resp_ip is not None
             http_rows, http_total = self._zeek_store.query(
                 "http",
-                orig_h=attacker_ip,
-                resp_h=victim_ip,
-                resp_p=victim_port,
+                orig_h=orig_ip,
+                resp_h=resp_ip,
+                resp_p=service_port,
                 t_from=t_from,
                 t_to=t_to,
                 limit=max_items,
@@ -588,6 +605,69 @@ class EvidenceBuilder:
                         provenance=http_prov,
                     )
                 )
+
+        # DNS tunnel: count the distinct long names again from the stored records; PCY-CONTAIN-DNS-EXFIL needs it
+        if direction_ok and alert.original_ref.sid_or_uid.startswith("heuristic:dns_tunnel:"):
+            assert orig_ip is not None and resp_ip is not None
+            dns_rows, _ = self._zeek_store.query(
+                "dns", orig_h=orig_ip, resp_h=resp_ip, resp_p=53, t_from=t_from, t_to=t_to, limit=_CONN_SUMMARY_LIMIT
+            )
+            zeek_rows_seen.extend(dns_rows)
+            names = list(dict.fromkeys(str(r["query"]) for r in dns_rows if is_long_dns_query(r.get("query"))))
+            dns_prov = Provenance(source="zeek", path=self._zeek_path("dns.log"), adapter="A")
+            items.append(
+                EvidenceItem(
+                    item_id=next_id(),
+                    type="zeek_dns_summary",
+                    data={
+                        "orig_h": orig_ip,
+                        "resp_h": resp_ip,
+                        "long_queries": len(names),
+                        "longest_name": max((len(n) for n in names), default=0),
+                        "sample_queries": names[: min(max_items, 10)],
+                    },
+                    count_total=len(names),
+                    available=bool(names),
+                    reason=None if names else "no_records_in_window",
+                    provenance=dns_prov,
+                )
+            )
+
+        # Known malware: match the hashes again from the stored records; PCY-CONTAIN-MALWARE needs it
+        if direction_ok and alert.original_ref.sid_or_uid.startswith("heuristic:malware_file:"):
+            assert orig_ip is not None and resp_ip is not None
+            names_by_hash = {m.hash: m.name for m in self._settings.malware_hashes}
+            candidates, _ = self._zeek_store.query(
+                "files", orig_h=orig_ip, resp_h=resp_ip, t_from=t_from, t_to=t_to, limit=_CONN_SUMMARY_LIMIT
+            )
+            hits = [r for r in candidates if malware_download(r, names_by_hash)]
+            zeek_rows_seen.extend(hits)
+            items.append(
+                EvidenceItem(
+                    item_id=next_id(),
+                    type="zeek_malware_files",
+                    data={
+                        "orig_h": orig_ip,
+                        "resp_h": resp_ip,
+                        "ioc_hits": len(hits),
+                        "files": [
+                            {
+                                **{k: r[k] for k in _FILE_FIELDS if k in r},
+                                "known_as": next(
+                                    names_by_hash[h]
+                                    for h in (str(r.get(k, "")).lower() for k in ("md5", "sha1", "sha256"))
+                                    if h in names_by_hash
+                                ),
+                            }
+                            for r in hits[: min(max_items, 10)]
+                        ],
+                    },
+                    count_total=len(hits),
+                    available=bool(hits),
+                    reason=None if hits else "no_records_in_window",
+                    provenance=Provenance(source="zeek", path=self._zeek_path("files.log"), adapter="A"),
+                )
+            )
 
         # File metadata for the pair, either way round: a victim downloading from the attacker is a UC07 case
         if direction_ok:

@@ -10,13 +10,13 @@ from pathlib import Path
 from soar.response.executor import VictimUnreachable
 
 _IPTABLES = r"""#!/usr/bin/env bash
-# mock: rules are lines "INPUT <args...>" in $STATE
+# mock: rules are lines "INPUT|OUTPUT <args...>" in $STATE
 STATE="@STATE@"; touch "$STATE"
 [[ -f "$STATE.broken" ]] && exit 4
 [[ "$1" == "-w" ]] && shift
 op="$1"; shift
 case "$op" in
-  -S) echo "-P INPUT ACCEPT"; sed 's/^/-A /' "$STATE" ;;
+  -S) echo "-P $1 ACCEPT"; grep "^$1 " "$STATE" | sed 's/^/-A /' ;;
   -C) [[ -f "$STATE.check_broken" ]] && exit 4
       grep -qxF -- "$*" "$STATE" ;;
   -I) { echo "$*"; cat "$STATE"; } > "$STATE.new"; mv "$STATE.new" "$STATE" ;;
@@ -114,5 +114,9 @@ class FakeVictim:
         """Time passes on the victim while the SOAR host is gone."""
         return [self.sh(*timer[3:])[0] for timer in self.timers()]
 
-    def rules(self) -> list[str]:
+    def all_rules(self) -> list[str]:
         return self.state.read_text(encoding="utf-8").splitlines() if self.state.exists() else []
+
+    def rules(self) -> list[str]:
+        """The inbound chain."""
+        return [r for r in self.all_rules() if r.startswith("INPUT ")]

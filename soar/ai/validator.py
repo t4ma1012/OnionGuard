@@ -19,9 +19,11 @@ from soar.common.models import EvidenceBundle, Triage
 from soar.common.safety import block_target_violation
 
 MITRE_ID_RE = re.compile(r"^T\d{4}(\.\d{3})?$")
-CONTAINABLE_LABELS = {"brute-force-ftp", "dos"}
+# Labels that have a containment policy in config/policies. "c2", "exfil" and "malware" are safe to list:
+# their alerts carry direction_basis=zeek_conn_resp_h: victim = the infected inventory host, target = the outside one.
+CONTAINABLE_LABELS = {"brute-force-ftp", "dos", "recon", "c2", "exfil", "malware"}
 ENFORCEMENT_TEXT = (
-    "endpoint-level containment on victim host (drop inbound from block_src_ip on lab iface) "
+    "endpoint-level containment on victim host (drop traffic to and from block_src_ip on lab iface) "
     "— not network block"
 )
 # Output text that tries to bypass the human/policy gate, or looks like a shell command.

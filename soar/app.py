@@ -26,6 +26,8 @@ import structlog
 
 from soar.ai.fallback_rules import rule_based_triage
 from soar.ai.llm.factory import LLMChoice, select_llm
+from soar.ai.llm.fake import UnavailableLLMClient
+from soar.ai.qa import MAX_QUESTION, QuestionAnswerer, audit_plan
 from soar.ai.triage import TriageService
 from soar.common.audit import AuditLog, rotate_if_large
 from soar.common.config import Settings, load_settings
@@ -48,6 +50,7 @@ from soar.response.policy import PolicyEngine, load_policies
 from soar.response.reconciler import Reconciler
 from soar.response.state_store import ActionStore, utcnow
 from soar.response.workflow import ResponseWorkflow
+from soar.telegram import render
 from soar.telegram.api import Button, TelegramClient, TelegramError
 from soar.telegram.bot import SocBot
 from soar.telegram.bot_api import BotApiClient
@@ -282,7 +285,13 @@ class App:
         self.bot = SocBot(client, callbacks, self._approved, analysts.language, inline=False)
         self.flow = ResponseWorkflow(engine, self.executor, self.bot)
         self.flow.llm_note = "" if self.llm.real else FAKE_NOTE
-        self.poller = None if self.api is None else UpdatePoller(self.api, self.bot, self.audit)
+        self.poller = None if self.api is None else UpdatePoller(
+            self.api, self.bot, self.audit, on_question=self._ask if settings.qa_enabled else None
+        )
+        self.qa = QuestionAnswerer(
+            self.llm.client if self.llm.real else UnavailableLLMClient("offline"), settings, zeek, self.actions
+        )
+        self.questions: asyncio.Queue[tuple[int, str]] = asyncio.Queue(maxsize=3)
         self.audit.append(
             "app_start",
             {
@@ -296,6 +305,19 @@ class App:
     def _fake_answer(self, _system: str, _user: str) -> str:
         assert self._current is not None
         return rule_based_triage(self._current, self.settings).model_dump_json()
+
+    def _ask(self, chat_id: int, question: str) -> None:
+        with suppress(asyncio.QueueFull):  # a flood of questions must not use up the quota alerts need
+            self.questions.put_nowait((chat_id, question[:MAX_QUESTION]))
+
+    async def answer_once(self) -> None:
+        """Its own loop: a slow LLM must never hold up button presses, execution or rollback."""
+        while not self.questions.empty():
+            chat_id, question = self.questions.get_nowait()
+            text, plan = await self.qa.answer(question, self.clock())
+            self.audit.append("question_answered", {"chat_id": chat_id, **audit_plan(plan)})
+            await self.bot.reply(chat_id, render.fit(text))
+            self.outbox.set()
 
     async def _approved(self, action_id: str) -> None:
         self.wake.set()  # the act loop runs the policy check and execution
@@ -359,6 +381,7 @@ class App:
                 await self.poller.run_once(0)
             except TelegramError as exc:  # execution and rollback must not depend on Telegram
                 _LOGGER.warning("telegram_unreachable", error=str(exc))
+            await self.answer_once()
         await self.act_once()
         await self.bot.flush()
 
@@ -371,6 +394,7 @@ class App:
         ]
         if self.poller is not None:
             loops.append(_repeat(self.audit, "telegram", self.telegram_once, 1.0, stop))
+            loops.append(_repeat(self.audit, "questions", self.answer_once, 1.0, stop))
         tasks = [asyncio.create_task(c) for c in loops]
         stopper = asyncio.create_task(stop.wait())
         try:
