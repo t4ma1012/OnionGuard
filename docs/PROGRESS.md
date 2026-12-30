@@ -1,5 +1,6 @@
 # Tiến độ (mới nhất ở trên)
 ngày giờ | task | ai làm | kết quả | file
+2026-12-30 11:57 | slide thuyết trình bản 2 (32 trang, nền tường trắng) | Claude | đã cập nhật, xem thử render cục bộ; pytest 646 passed 2 skipped | https://claude.ai/artifact/95SyPdk85BEn7ThM3Bxryq
 2026-12-24 02:55 | final-recording-readiness: sửa chặn nhiễu vô hiệu, beacon sau lần tải, cửa sổ bằng chứng beacon, thêm files.log; deploy VM5 DRY-RUN; tài liệu quay cuối | Claude Sonnet 5.6 (một mình) | READY quay DRY-RUN có điều kiện; TPD Groq không rõ; 612 test, ruff, mypy sạch | docs/FINAL_RECORDING_READINESS.md
 2026-12-21 15:40 | recording-quota-09: chặn nhiễu 2034567/2034635/2034636 trước LLM, giãn nhịp + nghỉ 429, dòng nguồn LLM/luật trên Telegram, docs/QUAY_UC01_UC07_READY.md | Claude Sonnet 5.5 (một mình) | đạt kỹ thuật; hạn mức Groq TPD chưa đủ | docs/QUAY_UC01_UC07_READY.md
 2026-12-21 14:56 | uc01-07-validation: chạy thật 7 UC + đối chứng, thêm 5 heuristic Zeek (port_scan/ftp_xfer/http_sqli/http_post/beacon), UC05 Từ chối OK | Claude Sonnet 5.5 (một mình) | đạt; Groq TPD cạn, SO rule không quản được | docs/UC01_UC07_LAB_VALIDATION.md
