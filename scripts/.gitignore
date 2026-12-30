@@ -1,0 +1,7 @@
+# Video quay demo (nhiều GB) và nhật ký chạy (có tên máy, tên người dùng): chỉ giữ trên máy
+*.mp4
+*.log
+# Kịch bản cũ, không dùng nữa
+demo_cu/
+demo/UC4_C2Beacon/README.md
+demo/UC4_C2Beacon/run_ban_da_quay_30-12.ps1
