@@ -21,7 +21,8 @@ Trung thực về phép đo (đọc trước khi dùng số):
 - Mỗi truy vấn lọc theo nhãn như chạy thật (`general` luôn được phép), nên các đoạn spec `general` luôn là ứng viên.
 - Citation correctness của câu trả lời LLM **chưa đo** (cần LLM thật); "trích dẫn truy được" chỉ kiểm path + dòng + sha256.
 - Chạy trên máy dev (Python 3.10, CPU, FAISS `IndexFlatIP`); chưa chạy trên VM5. Sinh lại 2026-12-18 sau khi `docs/DECISIONS.md` (nằm trong KB) có thêm D45–D48 (D49 thêm sau đó).
-- **VM5 vẫn chạy TF-IDF** (quyết định của người dùng, CAU_HOI 36): ngữ nghĩa chỉ có sẵn cục bộ trên máy dev.
+- Khi đo bảng này VM5 còn chạy TF-IDF (CAU_HOI 36). Từ khi cài `scripts/user_install_rag_vm5.sh`, VM5 chạy model đa ngữ
+  (nhật ký `rag_backend` ngày 30/12/2026: `sentence-transformers`, FAISS, `fallback_reason` rỗng).
 
 <!-- BEGIN GENERATED (python -m soar.rag.eval) -->
 
@@ -67,6 +68,33 @@ Trung thực về phép đo (đọc trước khi dùng số):
 - **semantic:models--sentence-transformers--all-MiniLM-L6-v2**: model=sentence-transformers/all-MiniLM-L6-v2@1110a243fdf4706b3f48f1d95db1a4f5529b4d41, backend=sentence-transformers, model_id=sentence-transformers/all-MiniLM-L6-v2@1110a243fdf4706b3f48f1d95db1a4f5529b4d41, index_status=built, search=faiss, min_score=0.4
 
 <!-- END GENERATED -->
+
+## Bộ mở rộng 100 truy vấn (30/12/2026)
+
+Bộ 22 truy vấn ở trên quá dễ. Chạy thêm 100 truy vấn mới (`config/rag_eval_queries_100.yaml`), **giữ nguyên ngưỡng cũ**:
+
+| Chỉ số (lọc theo nhãn như chạy thật) | TF-IDF | MiniLM đa ngữ (VM5 đang dùng) | MiniLM tiếng Anh |
+|---|---|---|---|
+| Recall@3, 70 truy vấn có đáp án [khoảng tin cậy 95%] | 0.49 [0.37–0.61] | **0.67** [0.56–0.79] | 0.41 [0.30–0.53] |
+| Precision@3 | 0.46 | 0.55 | 0.24 |
+| — `keyword` (n=21): Recall@3 | 1.00 | 0.95 | 0.81 |
+| — `vi` (n=28): Recall@3 | 0.43 | 0.43 | 0.43 |
+| — `en` (n=21): Recall@3 | 0.05 | 0.71 | 0.00 |
+| Ngoài phạm vi trả rỗng: `xa` / `gan` | 14/15 · 15/15 | 14/15 · 12/15 | 5/15 · 7/15 |
+| Recall@3 khi **bỏ** lọc nhãn | 0.49 | 0.57 | 0.31 |
+
+- Model đa ngữ hơn TF-IDF 0.19 Recall@3 (bootstrap 95%: 0.04–0.33). Bỏ lọc nhãn thì chênh 0.09 (−0.04–0.23), chưa kết luận được.
+- Điểm yếu: tiếng Việt diễn đạt tự do (0.43). Khi chạy thật, truy vấn do code tạo từ nhãn và tên cảnh báo, gần nhóm `keyword`.
+- **Giới hạn:** câu hỏi và đáp án do AI soạn sau khi đã đọc KB, nhóm chưa rà lại. Phép đo chỉ chấm việc tìm tài liệu, không
+  chấm câu trả lời của LLM. Chạy trên máy dev, không phải VM5.
+- Khoảng tin cậy và dòng "bỏ lọc nhãn" tính bằng script riêng, lệnh dưới đây chỉ sinh lại các dòng còn lại (gộp hai nhóm
+  ngoài phạm vi làm một).
+
+```bash
+HF_HUB_OFFLINE=1 .venv-rag/bin/python -m soar.rag.eval --queries config/rag_eval_queries_100.yaml \
+  --semantic ~/.cache/huggingface/hub/models--sentence-transformers--paraphrase-multilingual-MiniLM-L12-v2 \
+  --semantic ~/.cache/huggingface/hub/models--sentence-transformers--all-MiniLM-L6-v2@0.40
+```
 
 Lịch sử: 2026-12-04 bỏ các mục UC01–UC07 của file đặc tả (có ghi sẵn `label=`/đề xuất hành động) khỏi kho này sau khi
 phát hiện rò rỉ đáp án (xem `docs/BAO_CAO_VM5_THAT.md` Đợt 8, D43); thay bằng `docs/kb/attack_indicators.md`

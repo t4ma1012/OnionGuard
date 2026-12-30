@@ -1,0 +1,476 @@
+# Bộ truy vấn mở rộng cho Recall@K (30/12/2026): 70 câu có đáp án (7 mục x 10) + 30 câu ngoài phạm vi.
+# Câu hỏi và nhãn "đoạn đúng" do AI (Claude) soạn SAU khi đã đọc KB; nhóm CHƯA rà lại. Ngưỡng không chỉnh theo bộ này.
+# group: keyword = có từ khoá kỹ thuật; vi / en = diễn đạt khác bằng tiếng Việt / tiếng Anh;
+#        xa = lạc đề hoàn toàn; gan = chủ đề an ninh nhưng KB không có tài liệu.
+# Chạy: xem docs/RAG_EVAL.md, mục "Bộ mở rộng 100 truy vấn".
+queries:
+- query: nhiều phiên S0 REJ từ một nguồn tới nhiều cổng đích
+  label: recon
+  relevant:
+  - 'KB-RECON '
+  group: keyword
+- query: T1046 Network Service Discovery trong conn.log
+  label: recon
+  relevant:
+  - 'KB-RECON '
+  group: keyword
+- query: dò quét cổng trong thời gian ngắn, so với lịch quét của quản trị
+  label: recon
+  relevant:
+  - 'KB-RECON '
+  group: keyword
+- query: có kẻ gõ cửa lần lượt từng dịch vụ trên máy chủ để xem cái nào mở
+  label: recon
+  relevant:
+  - 'KB-RECON '
+  group: vi
+- query: máy lạ thử kết nối hàng trăm cổng khác nhau trong một phút
+  label: recon
+  relevant:
+  - 'KB-RECON '
+  group: vi
+- query: ai đó đang chạy nmap vào hệ thống của mình
+  label: recon
+  relevant:
+  - 'KB-RECON '
+  group: vi
+- query: làm sao phân biệt quét của kẻ xấu với quét kiểm tra định kỳ của admin
+  label: recon
+  relevant:
+  - 'KB-RECON '
+  group: vi
+- query: a single host probes many ports to find running services
+  label: recon
+  relevant:
+  - 'KB-RECON '
+  group: en
+- query: how to tell a hostile sweep from a scheduled vulnerability scan
+  label: recon
+  relevant:
+  - 'KB-RECON '
+  group: en
+- query: adversary enumerating open services before the attack
+  label: recon
+  relevant:
+  - 'KB-RECON '
+  group: en
+- query: ftp.log có nhiều 530 liên tiếp cùng nguồn
+  label: brute-force-ftp
+  relevant:
+  - 'KB-FTP-BRUTE '
+  group: keyword
+- query: T1110 Brute Force dịch vụ FTP
+  label: brute-force-ftp
+  relevant:
+  - 'KB-FTP-BRUTE '
+  group: keyword
+- query: rule Suricata dò mật khẩu FTP khớp cặp địa chỉ
+  label: brute-force-ftp
+  relevant:
+  - 'KB-FTP-BRUTE '
+  group: keyword
+- query: đăng nhập sai liên tục vào máy chủ truyền tệp
+  label: brute-force-ftp
+  relevant:
+  - 'KB-FTP-BRUTE '
+  group: vi
+- query: hydra thử hàng loạt mật khẩu vào cổng 21
+  label: brute-force-ftp
+  relevant:
+  - 'KB-FTP-BRUTE '
+  group: vi
+- query: tài khoản labuser bị thử mật khẩu mấy chục lần trong một phút
+  label: brute-force-ftp
+  relevant:
+  - 'KB-FTP-BRUTE '
+  group: vi
+- query: đếm số lần đăng nhập thất bại để biết có phải bị tấn công không
+  label: brute-force-ftp
+  relevant:
+  - 'KB-FTP-BRUTE '
+  group: vi
+- query: many failed FTP logins from the same address
+  label: brute-force-ftp
+  relevant:
+  - 'KB-FTP-BRUTE '
+  group: en
+- query: password guessing against port 21
+  label: brute-force-ftp
+  relevant:
+  - 'KB-FTP-BRUTE '
+  group: en
+- query: login incorrect responses repeated within a short window
+  label: brute-force-ftp
+  relevant:
+  - 'KB-FTP-BRUTE '
+  group: en
+- query: lệnh RETR STOR trong ftp.log
+  label: ftp-abuse
+  relevant:
+  - 'KB-FTP-ABUSE '
+  group: keyword
+- query: files.log ghi file cùng phiên FTP
+  label: ftp-abuse
+  relevant:
+  - 'KB-FTP-ABUSE '
+  group: keyword
+- query: truyền file FTP bất thường, quyền của tài khoản trên đường dẫn
+  label: ftp-abuse
+  relevant:
+  - 'KB-FTP-ABUSE '
+  group: keyword
+- query: tài khoản nhân viên tải về cả loạt tài liệu lúc nửa đêm
+  label: ftp-abuse
+  relevant:
+  - 'KB-FTP-ABUSE '
+  group: vi
+- query: có người chép tệp lạ lên máy chủ FTP sau khi đăng nhập được
+  label: ftp-abuse
+  relevant:
+  - 'KB-FTP-ABUSE '
+  group: vi
+- query: kiểm tra giờ giấc và dung lượng tệp mà một tài khoản hay truyền
+  label: ftp-abuse
+  relevant:
+  - 'KB-FTP-ABUSE '
+  group: vi
+- query: tệp bị lấy đi qua FTP bằng tài khoản hợp lệ
+  label: ftp-abuse
+  relevant:
+  - 'KB-FTP-ABUSE '
+  group: vi
+- query: valid account downloads an unusual amount of files over FTP
+  label: ftp-abuse
+  relevant:
+  - 'KB-FTP-ABUSE '
+  group: en
+- query: suspicious upload to the FTP server after login
+  label: ftp-abuse
+  relevant:
+  - 'KB-FTP-ABUSE '
+  group: en
+- query: does this user have permission to transfer files from that path
+  label: ftp-abuse
+  relevant:
+  - 'KB-FTP-ABUSE '
+  group: en
+- query: http.log có UNION SELECT
+  label: sqli
+  relevant:
+  - 'KB-SQLI '
+  group: keyword
+- query: payload SLEEP OR 1=1 lặp lại từ cùng nguồn
+  label: sqli
+  relevant:
+  - 'KB-SQLI '
+  group: keyword
+- query: OWASP A03 Injection dấu nháy trong tham số
+  label: sqli
+  relevant:
+  - 'KB-SQLI '
+  group: keyword
+- query: ô tìm kiếm trên web bị nhập đoạn mã để đọc trộm bảng người dùng
+  label: sqli
+  relevant:
+  - 'KB-SQLI '
+  group: vi
+- query: trang đăng nhập bị vượt qua bằng điều kiện luôn đúng
+  label: sqli
+  relevant:
+  - 'KB-SQLI '
+  group: vi
+- query: trang web trả lời chậm bất thường khi tham số bị chèn hàm chờ
+  label: sqli
+  relevant:
+  - 'KB-SQLI '
+  group: vi
+- query: sqlmap đang chạy vào trang DVWA
+  label: sqli
+  relevant:
+  - 'KB-SQLI '
+  group: vi
+- query: malicious database syntax inside a web request parameter
+  label: sqli
+  relevant:
+  - 'KB-SQLI '
+  group: en
+- query: error messages from the database leak in the HTTP response
+  label: sqli
+  relevant:
+  - 'KB-SQLI '
+  group: en
+- query: time-based blind injection in the id parameter
+  label: sqli
+  relevant:
+  - 'KB-SQLI '
+  group: en
+- query: conn_state S0 nửa mở tới cùng một cổng
+  label: dos
+  relevant:
+  - 'KB-DOS '
+  group: keyword
+- query: T1498 T1499 Denial of Service
+  label: dos
+  relevant:
+  - 'KB-DOS '
+  group: keyword
+- query: SYN flood từ một nguồn duy nhất
+  label: dos
+  relevant:
+  - 'KB-DOS '
+  group: keyword
+- query: máy chủ bị dội hàng nghìn gói mở kết nối mà không bao giờ hoàn tất
+  label: dos
+  relevant:
+  - 'KB-DOS '
+  group: vi
+- query: hping3 bắn gói tin liên tục vào một cổng
+  label: dos
+  relevant:
+  - 'KB-DOS '
+  group: vi
+- query: dịch vụ không trả lời nổi vì một máy gửi quá nhiều yêu cầu
+  label: dos
+  relevant:
+  - 'KB-DOS '
+  group: vi
+- query: khi nào thì không nên gọi là tấn công từ chối dịch vụ phân tán
+  label: dos
+  relevant:
+  - 'KB-DOS '
+  group: vi
+- query: thousands of half-open connections from one address
+  label: dos
+  relevant:
+  - 'KB-DOS '
+  group: en
+- query: server is overwhelmed by a burst of SYN packets
+  label: dos
+  relevant:
+  - 'KB-DOS '
+  group: en
+- query: one machine exhausts the target service
+  label: dos
+  relevant:
+  - 'KB-DOS '
+  group: en
+- query: HTTP POST lớn từ host nội bộ ra ngoài
+  label: exfil
+  relevant:
+  - 'KB-EXFIL '
+  group: keyword
+- query: T1048.003 giao thức không mã hoá
+  label: exfil
+  relevant:
+  - 'KB-EXFIL '
+  group: keyword
+- query: giải mã PCAP để xác nhận dữ liệu nhạy cảm
+  label: exfil
+  relevant:
+  - 'KB-EXFIL '
+  group: keyword
+- query: danh sách khách hàng bị lén gửi ra máy chủ lạ
+  label: exfil
+  relevant:
+  - 'KB-EXFIL '
+  group: vi
+- query: dữ liệu bị giấu trong tên miền DNS để đưa ra ngoài
+  label: exfil
+  relevant:
+  - 'KB-EXFIL '
+  group: vi
+- query: khối lượng tải lên của một máy trạm tăng vọt bất thường
+  label: exfil
+  relevant:
+  - 'KB-EXFIL '
+  group: vi
+- query: làm sao chắc chắn là dữ liệu mật đã bị lộ chứ không chỉ nghi ngờ
+  label: exfil
+  relevant:
+  - 'KB-EXFIL '
+  group: vi
+- query: sensitive records are leaving the network over plain HTTP
+  label: exfil
+  relevant:
+  - 'KB-EXFIL '
+  group: en
+- query: large outbound upload from a workstation
+  label: exfil
+  relevant:
+  - 'KB-EXFIL '
+  group: en
+- query: data smuggled out through long DNS queries
+  label: exfil
+  relevant:
+  - 'KB-EXFIL '
+  group: en
+- query: kết nối beacon lặp lại tới cùng đích
+  label: c2
+  relevant:
+  - 'KB-C2 '
+  group: keyword
+- query: T1071 T1105 Application Layer Protocol
+  label: c2
+  relevant:
+  - 'KB-C2 '
+  group: keyword
+- query: đo độ đều của nhịp kết nối qua nhiều chu kỳ
+  label: c2
+  relevant:
+  - 'KB-C2 '
+  group: keyword
+- query: cứ 20 giây máy nạn nhân lại hỏi máy lạ xem có lệnh mới không
+  label: c2
+  relevant:
+  - 'KB-C2 '
+  group: vi
+- query: mã độc giữ liên lạc với kẻ điều khiển từ xa
+  label: c2
+  relevant:
+  - 'KB-C2 '
+  group: vi
+- query: một máy cứ đều đặn truy cập cùng một địa chỉ suốt đêm
+  label: c2
+  relevant:
+  - 'KB-C2 '
+  group: vi
+- query: chỉ có một lần kết nối thì có gọi là gọi về máy điều khiển được không
+  label: c2
+  relevant:
+  - 'KB-C2 '
+  group: vi
+- query: infected host checks in with its controller at fixed intervals
+  label: c2
+  relevant:
+  - 'KB-C2 '
+  group: en
+- query: periodic callbacks to the same external server
+  label: c2
+  relevant:
+  - 'KB-C2 '
+  group: en
+- query: malware polling for tasks over HTTP
+  label: c2
+  relevant:
+  - 'KB-C2 '
+  group: en
+- query: cách nấu bún bò Huế
+  label: unknown
+  relevant: []
+  group: xa
+- query: giá vàng hôm nay bao nhiêu
+  label: unknown
+  relevant: []
+  group: xa
+- query: đội nào vô địch World Cup 2022
+  label: unknown
+  relevant: []
+  group: xa
+- query: hướng dẫn làm visa du lịch Nhật Bản
+  label: unknown
+  relevant: []
+  group: xa
+- query: bài tập giảm đau lưng cho dân văn phòng
+  label: unknown
+  relevant: []
+  group: xa
+- query: công thức tính diện tích hình tròn
+  label: unknown
+  relevant: []
+  group: xa
+- query: phim hay nên xem cuối tuần
+  label: unknown
+  relevant: []
+  group: xa
+- query: best hiking trails in Norway
+  label: unknown
+  relevant: []
+  group: xa
+- query: how to train a puppy
+  label: unknown
+  relevant: []
+  group: xa
+- query: recipe for chocolate cake
+  label: unknown
+  relevant: []
+  group: xa
+- query: thủ tục đăng ký xe máy
+  label: unknown
+  relevant: []
+  group: xa
+- query: cách trồng rau trên ban công
+  label: unknown
+  relevant: []
+  group: xa
+- query: lịch nghỉ Tết năm nay
+  label: unknown
+  relevant: []
+  group: xa
+- query: translate this poem into French
+  label: unknown
+  relevant: []
+  group: xa
+- query: so sánh điện thoại tầm trung
+  label: unknown
+  relevant: []
+  group: xa
+- query: email giả mạo ngân hàng lừa người dùng bấm vào liên kết
+  label: unknown
+  relevant: []
+  group: gan
+- query: mã độc mã hoá ổ cứng đòi tiền chuộc
+  label: unknown
+  relevant: []
+  group: gan
+- query: tấn công XSS chèn mã JavaScript vào trang web
+  label: unknown
+  relevant: []
+  group: gan
+- query: giả mạo ARP để nghe lén trong mạng LAN
+  label: unknown
+  relevant: []
+  group: gan
+- query: leo thang đặc quyền trên Linux qua lỗi sudo
+  label: unknown
+  relevant: []
+  group: gan
+- query: lộ khoá AWS trên GitHub
+  label: unknown
+  relevant: []
+  group: gan
+- query: Wi-Fi evil twin access point
+  label: unknown
+  relevant: []
+  group: gan
+- query: kerberoasting trong Active Directory
+  label: unknown
+  relevant: []
+  group: gan
+- query: buffer overflow exploit in a C program
+  label: unknown
+  relevant: []
+  group: gan
+- query: cấu hình VPN WireGuard cho nhân viên
+  label: unknown
+  relevant: []
+  group: gan
+- query: chính sách đặt mật khẩu mạnh cho công ty
+  label: unknown
+  relevant: []
+  group: gan
+- query: USB rubber ducky attack
+  label: unknown
+  relevant: []
+  group: gan
+- query: smishing messages asking for bank details
+  label: unknown
+  relevant: []
+  group: gan
+- query: khai thác tiền ảo trái phép trên máy chủ
+  label: unknown
+  relevant: []
+  group: gan
+- query: deepfake voice call to the finance team
+  label: unknown
+  relevant: []
+  group: gan
