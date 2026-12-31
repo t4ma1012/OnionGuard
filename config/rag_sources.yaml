@@ -28,7 +28,7 @@ sources:
       - {heading: "KB-DOS ", labels: [dos]}
       - {heading: "KB-EXFIL ", labels: [exfil]}
       - {heading: "KB-C2 ", labels: [c2]}
-  - path: docs/spec/02_SECURITY_ONION_AI_SOAR_2.md
+  - path: docs/kb/design_notes.md
     sections:
       - {heading: "4.10. ", labels: [general]}
       - {heading: "8.3. ", labels: [general]}

@@ -13,3 +13,6 @@ data/
 wheels/
 .venv310/
 .venv-rag/
+
+# ban dac ta noi bo, chi giu tren may
+docs/spec/

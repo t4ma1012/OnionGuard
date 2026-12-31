@@ -26,7 +26,7 @@ như lớp chặn thứ hai.
 Chỉ gửi những gì đã commit; không có bí mật nào trong gói.
 
 ```bash
-git archive --format=tar HEAD soar config scripts docs/spec docs/kb docs/DECISIONS.md requirements.lock \
+git archive --format=tar HEAD soar config scripts docs/kb docs/DECISIONS.md requirements.lock \
   | ssh lab-vm5-ai-soar 'rm -rf ~/soar-deploy/new && mkdir -p ~/soar-deploy/new && tar -xf - -C ~/soar-deploy/new'
 ```
 
