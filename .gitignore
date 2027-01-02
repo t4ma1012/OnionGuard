@@ -16,3 +16,8 @@ wheels/
 
 # ban dac ta noi bo, chi giu tren may
 docs/spec/
+
+# ghi chep noi bo, chi giu tren may
+docs/README.md
+docs/NHAT_KY_AGENT.md
+docs/critiques/
